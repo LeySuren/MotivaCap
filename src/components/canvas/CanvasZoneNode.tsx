@@ -19,8 +19,8 @@ interface CanvasZoneNodeProps {
   dimmed: boolean;
   opacityOverride?: number;
   locked: boolean;
-  /** Colors occupied by OTHER active zones (strictly unique per zone) */
-  occupiedColorOwners: ReadonlyMap<ZoneColorId, CanvasZone>;
+  /** Shared map of all currently occupied unique zone colors across active zones */
+  usedZoneByColor: ReadonlyMap<ZoneColorId, CanvasZone>;
   registerEl: (zoneId: string, el: HTMLDivElement | null) => void;
   onSelect: (zoneId: string) => void;
   onAutoEditConsumed: (zoneId: string) => void;
@@ -44,7 +44,7 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
   dimmed,
   opacityOverride,
   locked,
-  occupiedColorOwners,
+  usedZoneByColor,
   registerEl,
   onSelect,
   onAutoEditConsumed,
@@ -258,7 +258,8 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
               {!unsorted &&
                 ZONE_COLOR_PALETTE.map((c) => {
                   const isCurrent = normalizedTone === c.id;
-                  const owner = occupiedColorOwners.get(c.id);
+                  const rawOwner = usedZoneByColor.get(c.id);
+                  const owner = rawOwner && rawOwner.id !== zone.id ? rawOwner : undefined;
                   const isOccupied = Boolean(owner);
                   return (
                     <button

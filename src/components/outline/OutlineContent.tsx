@@ -11,12 +11,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { RollideaLogo } from '@/components/common/RollideaLogo';
 import { useSubCardContextMenu } from '@/components/common/useSubCardContextMenu';
 import { useRollStore } from '@/store/useRollStore';
 import { isWebDavConfigured } from '@/core/webdavConfig';
 import { getCardIndex, getGraphIndex, searchCards } from '@/core/treeRules';
-import { getCardAccentColorCss, getCardZoneMap } from '@/core/zoneColors';
+import { getCardAccentColorRecord } from '@/core/zoneColors';
 
 const LazyCardActionMenu = lazy(() => import('@/components/feed/CardActionMenu'));
 
@@ -26,7 +27,9 @@ const OutlineContentInner: React.FC<{
 }> = ({ onCloseMobile, searchInputRef }) => {
   const cards = useRollStore((s) => s.cards);
   const links = useRollStore((s) => s.links);
-  const cardZoneMap = useRollStore((s) => getCardZoneMap(s.canvasPositions, s.canvasZones));
+  const cardAccentColors = useRollStore(
+    useShallow((s) => getCardAccentColorRecord(s.canvasPositions, s.canvasZones))
+  );
   const activeTagName = useRollStore((s) =>
     s.scope.type === 'tag' ? s.scope.tagName : null
   );
@@ -294,11 +297,8 @@ const OutlineContentInner: React.FC<{
                         <span
                           className="h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-200"
                           style={{
-                            backgroundColor: (() => {
-                              const z = cardZoneMap.get(card.id);
-                              return getCardAccentColorCss(z) ?? 'var(--accent)';
-                            })(),
-                            opacity: cardZoneMap.has(card.id) ? 0.95 : 0.7,
+                            backgroundColor: cardAccentColors[card.id] ?? 'var(--accent)',
+                            opacity: cardAccentColors[card.id] ? 0.95 : 0.7,
                           }}
                           data-testid={`sidebar-card-dot-${card.id}`}
                         />

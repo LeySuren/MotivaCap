@@ -1,17 +1,27 @@
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import { App } from './App';
 import './styles/globals.css';
-
-const QuickCaptureWindow = lazy(() =>
-  import('./components/quick/QuickCaptureWindow').then((m) => ({
-    default: m.QuickCaptureWindow,
-  }))
-);
 
 const isQuickCaptureMode =
   typeof window !== 'undefined' &&
   new URLSearchParams(window.location.search).get('mode') === 'quick-capture';
+
+const loadApp = () => import('./App').then((m) => ({ default: m.App }));
+const loadQuickCaptureWindow = () =>
+  import('./components/quick/QuickCaptureWindow').then((m) => ({
+    default: m.QuickCaptureWindow,
+  }));
+
+// Kick off the active entry chunk immediately in tick 0 so neither window pays a lazy waterfall,
+// while the desktop Quick Capture window NEVER downloads or parses App/Store/SQLite/Sidebar!
+if (isQuickCaptureMode) {
+  void loadQuickCaptureWindow();
+} else {
+  void loadApp();
+}
+
+const LazyApp = lazy(loadApp);
+const QuickCaptureWindow = lazy(loadQuickCaptureWindow);
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -90,7 +100,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <QuickCaptureWindow />
         </Suspense>
       ) : (
-        <App />
+        <Suspense fallback={null}>
+          <LazyApp />
+        </Suspense>
       )}
     </AppErrorBoundary>
   </React.StrictMode>

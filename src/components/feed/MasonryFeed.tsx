@@ -6,11 +6,12 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import type { Card } from '@/types';
 import { scopeToDeckKey } from '@/types';
 import { useRollStore } from '@/store/useRollStore';
 import { getCardSummary, getScopedCards } from '@/core/treeRules';
-import { getCardAccentColorCss, getCardZoneMap } from '@/core/zoneColors';
+import { getCardAccentColorRecord } from '@/core/zoneColors';
 import { preloadCardEditor } from '@/core/preloaders';
 
 const PULL_THRESHOLD_PX = 54;
@@ -128,7 +129,9 @@ const MasonryFeedInner: React.FC = () => {
   const scope = useRollStore((s) => s.scope);
   const deckKey = scopeToDeckKey(scope);
   const playState = useRollStore((s) => s.playStates[deckKey]);
-  const cardZoneMap = useRollStore((s) => getCardZoneMap(s.canvasPositions, s.canvasZones));
+  const cardAccentColors = useRollStore(
+    useShallow((s) => getCardAccentColorRecord(s.canvasPositions, s.canvasZones))
+  );
 
   const openReader = useRollStore((s) => s.openReader);
   const openCreateEditor = useRollStore((s) => s.openCreateEditor);
@@ -615,18 +618,15 @@ const MasonryFeedInner: React.FC = () => {
         >
           {columns.map((colItems, colIdx) => (
             <div key={colIdx} className="flex min-w-0 flex-1 flex-col gap-2.5 sm:gap-3.5">
-              {colItems.map(({ card, variant }) => {
-                const zone = cardZoneMap.get(card.id);
-                return (
-                  <MasonryCard
-                    key={card.id}
-                    card={card}
-                    aspectClass={variant.aspectClass}
-                    accentColor={getCardAccentColorCss(zone)}
-                    onOpenReader={handleOpenReader}
-                  />
-                );
-              })}
+              {colItems.map(({ card, variant }) => (
+                <MasonryCard
+                  key={card.id}
+                  card={card}
+                  aspectClass={variant.aspectClass}
+                  accentColor={cardAccentColors[card.id] ?? null}
+                  onOpenReader={handleOpenReader}
+                />
+              ))}
             </div>
           ))}
         </div>

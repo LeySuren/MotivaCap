@@ -171,7 +171,28 @@ const ThinkingCanvasInner: React.FC = () => {
 
   const cardIndex = useMemo(() => getCardIndex(cards), [cards]);
   const activeCards = cardIndex.activeCards;
+  const activeCardIds = useMemo(() => activeCards.map((c) => c.id), [activeCards]);
   const graphIndex = useMemo(() => getGraphIndex(cards, links), [cards, links]);
+  const edgesByCardId = useMemo(() => {
+    const map = new Map<string, ResolvedLinkEdge[]>();
+    for (let i = 0; i < graphIndex.edges.length; i += 1) {
+      const edge = graphIndex.edges[i];
+      let listA = map.get(edge.sourceId);
+      if (!listA) {
+        listA = [];
+        map.set(edge.sourceId, listA);
+      }
+      listA.push(edge);
+      let listB = map.get(edge.targetId);
+      if (!listB) {
+        listB = [];
+        map.set(edge.targetId, listB);
+      }
+      listB.push(edge);
+    }
+    return map;
+  }, [graphIndex.edges]);
+
   const activeZones = useMemo(
     () => rawZones.filter((z) => z.deletedAt === null),
     [rawZones]
@@ -187,6 +208,10 @@ const ThinkingCanvasInner: React.FC = () => {
     () => resolveAllCanvasPositions(activeCards, links, savedPositions),
     [activeCards, links, savedPositions]
   );
+  const resolvedPositionList = useMemo(
+    () => Array.from(positionByCardId.values()),
+    [positionByCardId]
+  );
 
   // Persist initial coordinates once for cards created outside the canvas so positions stay stable across sessions
   useEffect(() => {
@@ -195,16 +220,45 @@ const ThinkingCanvasInner: React.FC = () => {
     }
   }, [newlyPlaced, setCanvasPositions]);
 
-  // Measured heights cache (updated passively when nodes mount)
+  // Measured heights cache (batched in a single rAF read phase -> 0 forced layout thrashing on mount)
   const heightByCardIdRef = useRef<Map<string, number>>(new Map());
+  const pendingMeasureIdsRef = useRef<Set<string>>(new Set());
+  const measureRafRef = useRef<number | null>(null);
+  const [heightRevision, setHeightRevision] = useState(0);
 
   const registerCardEl = useCallback((cardId: string, el: HTMLElement | null) => {
     if (el) {
       cardElMapRef.current.set(cardId, el);
-      const h = el.offsetHeight;
-      if (h > 0) heightByCardIdRef.current.set(cardId, h);
+      pendingMeasureIdsRef.current.add(cardId);
+      if (measureRafRef.current === null) {
+        measureRafRef.current = requestAnimationFrame(() => {
+          measureRafRef.current = null;
+          let changed = false;
+          for (const id of pendingMeasureIdsRef.current) {
+            const node = cardElMapRef.current.get(id);
+            if (!node) continue;
+            const h = node.offsetHeight;
+            if (h > 0) {
+              const prev = heightByCardIdRef.current.get(id);
+              if (
+                prev === undefined
+                  ? Math.abs(h - CANVAS_CARD_ESTIMATED_HEIGHT) >= 2
+                  : Math.abs(prev - h) >= 2
+              ) {
+                changed = true;
+              }
+              heightByCardIdRef.current.set(id, h);
+            }
+          }
+          pendingMeasureIdsRef.current.clear();
+          if (changed) {
+            setHeightRevision((v) => v + 1);
+          }
+        });
+      }
     } else {
       cardElMapRef.current.delete(cardId);
+      pendingMeasureIdsRef.current.delete(cardId);
     }
   }, []);
 
@@ -212,6 +266,16 @@ const ThinkingCanvasInner: React.FC = () => {
     if (el) zoneElMapRef.current.set(zoneId, el);
     else zoneElMapRef.current.delete(zoneId);
   }, []);
+
+  // Spatial card -> owning thinking zone map (for instant card title accent bar color inheritance)
+  const resolvedCardZoneMap = useMemo(() => {
+    void heightRevision;
+    return getCardZoneMap(
+      resolvedPositionList,
+      activeZones,
+      heightByCardIdRef.current
+    );
+  }, [resolvedPositionList, activeZones, heightRevision]);
 
   // Spotlight filter matched card IDs (null = no filter active, show everything brightly)
   const matchedCardIdSet = useMemo<Set<string> | null>(() => {
@@ -221,7 +285,7 @@ const ThinkingCanvasInner: React.FC = () => {
       if (!targetZone) return null;
       return new Set(
         getCardIdsInsideZone(
-          activeCards.map((c) => c.id),
+          activeCardIds,
           positionByCardId,
           targetZone,
           heightByCardIdRef.current
@@ -234,49 +298,41 @@ const ThinkingCanvasInner: React.FC = () => {
       return new Set(grp.topicIds);
     }
     const set = new Set<string>();
-    for (const c of activeCards) {
+    for (let i = 0; i < activeCards.length; i += 1) {
+      const c = activeCards[i];
       if (c.tags.includes(canvasFilter.tagName)) set.add(c.id);
     }
     return set;
-  }, [canvasFilter, activeZones, rollGroups, activeCards, positionByCardId]);
+  }, [canvasFilter, activeZones, rollGroups, activeCards, activeCardIds, positionByCardId, heightRevision]);
 
-  // Spatial card -> owning thinking zone map (for instant card title accent bar color inheritance)
-  const resolvedCardZoneMap = useMemo(
-    () =>
-      getCardZoneMap(
-        Array.from(positionByCardId.values()),
-        activeZones,
-        heightByCardIdRef.current
-      ),
-    [positionByCardId, activeZones]
-  );
-
-  // Precompute card counts & spotlight state per visual zone
+  // Precompute card counts & spotlight state per visual zone in a single O(N) pass
   const zoneStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    const matchedZoneIds = new Set<string>();
+    for (const [cardId, zone] of resolvedCardZoneMap.entries()) {
+      counts.set(zone.id, (counts.get(zone.id) ?? 0) + 1);
+      if (matchedCardIdSet && matchedCardIdSet.has(cardId)) {
+        matchedZoneIds.add(zone.id);
+      }
+    }
     const map = new Map<string, { count: number; hasMatched: boolean }>();
-    const activeIds = activeCards.map((c) => c.id);
-    for (const zone of activeZones) {
-      const inside = getCardIdsInsideZone(
-        activeIds,
-        positionByCardId,
-        zone,
-        heightByCardIdRef.current
-      );
+    for (let i = 0; i < activeZones.length; i += 1) {
+      const zone = activeZones[i];
       const hasMatched =
         canvasFilter.type === 'zone'
           ? zone.id === canvasFilter.zoneId
-          : matchedCardIdSet === null || inside.some((id) => matchedCardIdSet.has(id));
-      map.set(zone.id, { count: inside.length, hasMatched });
+          : matchedCardIdSet === null || matchedZoneIds.has(zone.id);
+      map.set(zone.id, { count: counts.get(zone.id) ?? 0, hasMatched });
     }
     return map;
-  }, [activeCards, activeZones, positionByCardId, matchedCardIdSet, canvasFilter]);
+  }, [resolvedCardZoneMap, activeZones, matchedCardIdSet, canvasFilter]);
 
   const tourEligibleIds = useMemo(
     () =>
       matchedCardIdSet
-        ? activeCards.filter((c) => matchedCardIdSet.has(c.id)).map((c) => c.id)
-        : activeCards.map((c) => c.id),
-    [activeCards, matchedCardIdSet]
+        ? activeCardIds.filter((id) => matchedCardIdSet.has(id))
+        : activeCardIds,
+    [activeCardIds, matchedCardIdSet]
   );
 
   const tourFocusCardId = tourActive ? (tourQueue[tourIndex] ?? null) : null;
@@ -347,6 +403,7 @@ const ThinkingCanvasInner: React.FC = () => {
     return () => {
       if (syncZoomBadgeTimerRef.current) clearTimeout(syncZoomBadgeTimerRef.current);
       if (crispSettleTimerRef.current) clearTimeout(crispSettleTimerRef.current);
+      if (measureRafRef.current !== null) cancelAnimationFrame(measureRafRef.current);
       if (tourFlightRafRef.current !== null) cancelAnimationFrame(tourFlightRafRef.current);
       setCanvasTourPlaying(false);
     };
@@ -708,14 +765,10 @@ const ThinkingCanvasInner: React.FC = () => {
     didInitialFitRef.current = true;
     const raf = requestAnimationFrame(() => {
       if (canvasFocusCardId) return;
-      fitBounds(
-        activeCards.map((c) => c.id),
-        true,
-        false
-      );
+      fitBounds(activeCardIds, true, false);
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeCards, fitBounds, canvasFocusCardId]);
+  }, [activeCards.length, activeCardIds, fitBounds, canvasFocusCardId]);
 
   // Spotlight filter change -> smoothly zoom/center onto matched zone or cluster (skipped while tour controls camera)
   const prevFilterRef = useRef(canvasFilter);
@@ -736,13 +789,9 @@ const ThinkingCanvasInner: React.FC = () => {
     } else if (matchedCardIdSet && matchedCardIdSet.size > 0) {
       fitBounds(Array.from(matchedCardIdSet), false, true);
     } else if (matchedCardIdSet === null) {
-      fitBounds(
-        activeCards.map((c) => c.id),
-        true,
-        true
-      );
+      fitBounds(activeCardIds, true, true);
     }
-  }, [canvasFilter, activeZones, matchedCardIdSet, activeCards, fitBounds]);
+  }, [canvasFilter, activeZones, matchedCardIdSet, activeCardIds, fitBounds]);
 
   // One-shot "在画布中定位" focus handler
   useEffect(() => {
@@ -771,7 +820,7 @@ const ThinkingCanvasInner: React.FC = () => {
     const targetZone = activeZones.find((z) => z.id === canvasFocusZoneId);
     if (targetZone) {
       const insideIds = getCardIdsInsideZone(
-        activeCards.map((c) => c.id),
+        activeCardIds,
         positionByCardId,
         targetZone,
         heightByCardIdRef.current
@@ -783,7 +832,7 @@ const ThinkingCanvasInner: React.FC = () => {
       setColorPickerCardId(null);
     }
     clearCanvasZoneFocus();
-  }, [canvasFocusZoneId, activeZones, activeCards, positionByCardId, fitBounds, clearCanvasZoneFocus]);
+  }, [canvasFocusZoneId, activeZones, activeCardIds, positionByCardId, fitBounds, clearCanvasZoneFocus]);
 
   // Close open card color picker whenever canvas enters locked or tour mode
   useEffect(() => {
@@ -906,11 +955,39 @@ const ThinkingCanvasInner: React.FC = () => {
     stepTour,
   ]);
 
-  // Direct DOM updater for SVG edges connected to moving cards (60/120fps, 0 React re-renders)
+  const dragOverridesMapRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+
+  const collectAffectedEdges = useCallback(
+    (cardIds: readonly string[]): ResolvedLinkEdge[] => {
+      if (cardIds.length === 0) return [];
+      if (cardIds.length === 1) {
+        return edgesByCardId.get(cardIds[0]) ?? [];
+      }
+      const seen = new Set<string>();
+      const list: ResolvedLinkEdge[] = [];
+      for (let i = 0; i < cardIds.length; i += 1) {
+        const incident = edgesByCardId.get(cardIds[i]);
+        if (!incident) continue;
+        for (let j = 0; j < incident.length; j += 1) {
+          const edge = incident[j];
+          if (seen.has(edge.id)) continue;
+          seen.add(edge.id);
+          list.push(edge);
+        }
+      }
+      return list;
+    },
+    [edgesByCardId]
+  );
+
+  // Direct DOM updater for ONLY edges incident to moving cards: O(deg(card)) at 60/120fps, 0 React re-renders
   const updateConnectedEdgesDom = useCallback(
-    (overrides: ReadonlyMap<string, { x: number; y: number }>) => {
-      for (const edge of graphIndex.edges) {
-        if (!overrides.has(edge.sourceId) && !overrides.has(edge.targetId)) continue;
+    (
+      overrides: ReadonlyMap<string, { x: number; y: number }>,
+      affectedEdges: readonly ResolvedLinkEdge[]
+    ) => {
+      for (let i = 0; i < affectedEdges.length; i += 1) {
+        const edge = affectedEdges[i];
         const entry = pathRefs.current.get(edge.id);
         if (!entry) continue;
         const posA = overrides.get(edge.sourceId) ?? positionByCardId.get(edge.sourceId);
@@ -933,7 +1010,7 @@ const ThinkingCanvasInner: React.FC = () => {
         if (entry.hit) entry.hit.setAttribute('d', path);
       }
     },
-    [graphIndex.edges, positionByCardId]
+    [positionByCardId]
   );
 
   // Convert client screen coordinates -> canvas world coordinates
@@ -1006,7 +1083,7 @@ const ThinkingCanvasInner: React.FC = () => {
         baseSelectedIds: string[];
         clickedZoneId: string | null;
         moved: boolean;
-        lastHitKey: string;
+        lastHitSet: Set<string>;
       }
     | {
         mode: 'card';
@@ -1017,6 +1094,7 @@ const ThinkingCanvasInner: React.FC = () => {
         origX: number;
         origY: number;
         draggedCards: { cardId: string; origX: number; origY: number }[];
+        affectedEdges: ResolvedLinkEdge[];
         initialZoneIdByCardId: Map<string, string | null>;
         moved: boolean;
         curDx: number;
@@ -1033,6 +1111,7 @@ const ThinkingCanvasInner: React.FC = () => {
         origX: number;
         origY: number;
         carried: { cardId: string; origX: number; origY: number }[];
+        affectedEdges: ResolvedLinkEdge[];
         moved: boolean;
         curX: number;
         curY: number;
@@ -1154,7 +1233,7 @@ const ThinkingCanvasInner: React.FC = () => {
         baseSelectedIds,
         clickedZoneId,
         moved: false,
-        lastHitKey: baseSelectedIds.join(','),
+        lastHitSet: new Set(baseSelectedIds),
       };
     },
     [canvasLocked, clientToWorld, pauseTourOnManualInteraction]
@@ -1226,6 +1305,7 @@ const ThinkingCanvasInner: React.FC = () => {
       for (const item of draggedCards) {
         initialZoneIdByCardId.set(item.cardId, resolvedCardZoneMap.get(item.cardId)?.id ?? null);
       }
+      const affectedEdges = collectAffectedEdges(draggedCards.map((d) => d.cardId));
 
       try {
         containerRef.current?.setPointerCapture(e.pointerId);
@@ -1241,6 +1321,7 @@ const ThinkingCanvasInner: React.FC = () => {
         origX: pos.x,
         origY: pos.y,
         draggedCards,
+        affectedEdges,
         initialZoneIdByCardId,
         moved: false,
         curDx: 0,
@@ -1249,7 +1330,7 @@ const ThinkingCanvasInner: React.FC = () => {
         toggleDeselectOnClick,
       };
     },
-    [canvasLocked, positionByCardId, resolvedCardZoneMap]
+    [canvasLocked, positionByCardId, resolvedCardZoneMap, collectAffectedEdges]
   );
 
   const handleStartZoneDrag = useCallback(
@@ -1258,7 +1339,7 @@ const ThinkingCanvasInner: React.FC = () => {
       setSelectedCardIds([]);
       setSelectedEdgeId(null);
       const insideIds = getCardIdsInsideZone(
-        activeCards.map((c) => c.id),
+        activeCardIds,
         positionByCardId,
         zone,
         heightByCardIdRef.current
@@ -1269,6 +1350,7 @@ const ThinkingCanvasInner: React.FC = () => {
           return p ? { cardId: id, origX: p.x, origY: p.y } : null;
         })
         .filter((x): x is { cardId: string; origX: number; origY: number } => x !== null);
+      const affectedEdges = collectAffectedEdges(carried.map((c) => c.cardId));
 
       try {
         containerRef.current?.setPointerCapture(e.pointerId);
@@ -1284,12 +1366,13 @@ const ThinkingCanvasInner: React.FC = () => {
         origX: zone.x,
         origY: zone.y,
         carried,
+        affectedEdges,
         moved: false,
         curX: zone.x,
         curY: zone.y,
       };
     },
-    [canvasLocked, activeCards, positionByCardId]
+    [canvasLocked, activeCardIds, positionByCardId, collectAffectedEdges]
   );
 
   const handleStartZoneResize = useCallback(
@@ -1438,11 +1521,18 @@ const ThinkingCanvasInner: React.FC = () => {
           if (intersects) nextSet.add(card.id);
         }
 
-        const nextIds = Array.from(nextSet);
-        const hitKey = nextIds.join(',');
-        if (hitKey !== st.lastHitKey) {
-          st.lastHitKey = hitKey;
-          setSelectedCardIds(nextIds);
+        let selectionChanged = nextSet.size !== st.lastHitSet.size;
+        if (!selectionChanged) {
+          for (const id of nextSet) {
+            if (!st.lastHitSet.has(id)) {
+              selectionChanged = true;
+              break;
+            }
+          }
+        }
+        if (selectionChanged) {
+          st.lastHitSet = nextSet;
+          setSelectedCardIds(Array.from(nextSet));
         }
         return;
       }
@@ -1459,14 +1549,17 @@ const ThinkingCanvasInner: React.FC = () => {
         st.curDx = appliedDx;
         st.curDy = appliedDy;
 
-        const overrides = new Map<string, { x: number; y: number }>();
+        const overrides = dragOverridesMapRef.current;
+        overrides.clear();
         for (let i = 0; i < st.draggedCards.length; i += 1) {
           const item = st.draggedCards[i];
           const el = cardElMapRef.current.get(item.cardId);
           if (el) el.style.transform = `translate3d(${appliedDx}px, ${appliedDy}px, 0)`;
           overrides.set(item.cardId, { x: item.origX + appliedDx, y: item.origY + appliedDy });
         }
-        updateConnectedEdgesDom(overrides);
+        if (st.affectedEdges.length > 0) {
+          updateConnectedEdgesDom(overrides, st.affectedEdges);
+        }
 
         // Live drop/stretch target zone highlight (zero re-renders unless target zone ID changes)
         if (activeZones.length > 0) {
@@ -1507,15 +1600,19 @@ const ThinkingCanvasInner: React.FC = () => {
         if (zoneEl) zoneEl.style.transform = `translate3d(${appliedDx}px, ${appliedDy}px, 0)`;
 
         if (st.carried.length > 0) {
-          const overrides = new Map<string, { x: number; y: number }>();
-          for (const item of st.carried) {
-            const cx = item.origX + appliedDx;
-            const cy = item.origY + appliedDy;
+          const overrides = dragOverridesMapRef.current;
+          overrides.clear();
+          for (let i = 0; i < st.carried.length; i += 1) {
+            const item = st.carried[i];
             const cardEl = cardElMapRef.current.get(item.cardId);
             if (cardEl) cardEl.style.transform = `translate3d(${appliedDx}px, ${appliedDy}px, 0)`;
-            overrides.set(item.cardId, { x: cx, y: cy });
+            if (st.affectedEdges.length > 0) {
+              overrides.set(item.cardId, { x: item.origX + appliedDx, y: item.origY + appliedDy });
+            }
           }
-          updateConnectedEdgesDom(overrides);
+          if (st.affectedEdges.length > 0) {
+            updateConnectedEdgesDom(overrides, st.affectedEdges);
+          }
         }
         return;
       }
@@ -1897,11 +1994,11 @@ const ThinkingCanvasInner: React.FC = () => {
       }
     }
     fitBounds(
-      matchedCardIdSet ? Array.from(matchedCardIdSet) : activeCards.map((c) => c.id),
+      matchedCardIdSet ? Array.from(matchedCardIdSet) : activeCardIds,
       !matchedCardIdSet,
       true
     );
-  }, [canvasFilter, activeZones, matchedCardIdSet, activeCards, fitBounds]);
+  }, [canvasFilter, activeZones, matchedCardIdSet, activeCardIds, fitBounds]);
 
   const handleToggleCardColorPicker = useCallback((cardId: string) => {
     setColorPickerCardId((prev) => (prev === cardId ? null : cardId));
@@ -1942,6 +2039,27 @@ const ThinkingCanvasInner: React.FC = () => {
     },
     [deleteCanvasZone]
   );
+
+  const handleSelectZone = useCallback((id: string) => {
+    setSelectedZoneId(id);
+    setSelectedCardIds([]);
+    setSelectedEdgeId(null);
+    setColorPickerCardId(null);
+  }, []);
+
+  const handleSelectEdge = useCallback((edgeId: string | null) => {
+    setSelectedEdgeId(edgeId);
+    if (edgeId) {
+      setSelectedCardIds([]);
+      setSelectedZoneId(null);
+    }
+  }, []);
+
+  const handleSelectCard = useCallback((id: string) => {
+    setSelectedCardIds([id]);
+    setSelectedZoneId(null);
+    setSelectedEdgeId(null);
+  }, []);
 
   return (
     <div
@@ -1996,7 +2114,6 @@ const ThinkingCanvasInner: React.FC = () => {
         {/* Layer 1: Visual Zones (underneath links & cards) */}
         {activeZones.map((zone) => {
           const stats = zoneStats.get(zone.id);
-          const occupiedColorOwners = getUsedZoneColorMap(activeZones, zone.id);
           const zoneOpacityOverride = tourActive
             ? tourFocusZone?.id === zone.id
               ? 0.78
@@ -2013,14 +2130,9 @@ const ThinkingCanvasInner: React.FC = () => {
               dimmed={Boolean(matchedCardIdSet && !stats?.hasMatched)}
               opacityOverride={zoneOpacityOverride}
               locked={canvasLocked || tourActive}
-              occupiedColorOwners={occupiedColorOwners}
+              usedZoneByColor={usedZoneByColor}
               registerEl={registerZoneEl}
-              onSelect={(id) => {
-                setSelectedZoneId(id);
-                setSelectedCardIds([]);
-                setSelectedEdgeId(null);
-                setColorPickerCardId(null);
-              }}
+              onSelect={handleSelectZone}
               onAutoEditConsumed={handleAutoEditConsumed}
               onStartDrag={handleStartZoneDrag}
               onStartResize={handleStartZoneResize}
@@ -2036,6 +2148,7 @@ const ThinkingCanvasInner: React.FC = () => {
           edges={renderedEdges}
           positionByCardId={positionByCardId}
           heightByCardId={heightByCardIdRef.current}
+          heightRevision={heightRevision}
           matchedCardIdSet={matchedCardIdSet}
           selectedEdgeId={selectedEdgeId}
           tourFocusCardId={tourFocusCardId}
@@ -2043,13 +2156,7 @@ const ThinkingCanvasInner: React.FC = () => {
           locked={canvasLocked || tourActive}
           pathRefs={pathRefs}
           draftPathRef={draftPathRef}
-          onSelectEdge={(edgeId) => {
-            setSelectedEdgeId(edgeId);
-            if (edgeId) {
-              setSelectedCardIds([]);
-              setSelectedZoneId(null);
-            }
-          }}
+          onSelectEdge={handleSelectEdge}
           onDisconnectEdge={handleDisconnectEdge}
         />
 
@@ -2089,11 +2196,7 @@ const ThinkingCanvasInner: React.FC = () => {
               tourActive={tourActive}
               locked={canvasLocked}
               registerEl={registerCardEl}
-              onSelect={(id) => {
-                setSelectedCardIds([id]);
-                setSelectedZoneId(null);
-                setSelectedEdgeId(null);
-              }}
+              onSelect={handleSelectCard}
               onStartDrag={handleStartCardDrag}
               onStartLinkDrag={handleStartLinkDrag}
               onOpenReader={openReader}

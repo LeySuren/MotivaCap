@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CanvasNodePosition, CanvasZone } from '@/types';
 import {
+  getCardAccentColorRecord,
   getCardZoneColorCss,
   getCardZoneMap,
   getUsedZoneColorMap,
@@ -243,5 +244,32 @@ describe('zoneColors (8-hue unique thinking zones + spatial card color inheritan
       .getState()
       .canvasZones.find((z) => z.id === freshPurple!.id)!;
     expect(purpleAfterDeleteAll.deletedAt).not.toBeNull();
+  });
+
+  it('memoizes getCardAccentColorRecord and returns stable empty singletons when no colored zones apply', () => {
+    const posA: CanvasNodePosition[] = [{ cardId: 'c1', x: 40, y: 80, updatedAt: 1000 }];
+    const posB: CanvasNodePosition[] = [{ cardId: 'c1', x: 64, y: 80, updatedAt: 1001 }];
+    const deletedZones: CanvasZone[] = [makeZone('zd', 'blue', { deletedAt: 2000 })];
+
+    // No active zones -> returns identical singleton references even across different position arrays
+    expect(getCardZoneMap(posA, deletedZones)).toBe(getCardZoneMap(posB, deletedZones));
+    expect(getCardAccentColorRecord(posA, deletedZones)).toBe(
+      getCardAccentColorRecord(posB, deletedZones)
+    );
+
+    // Unsorted inbox cards omit colored accent keys; colored zone cards map to their CSS var
+    const zones: CanvasZone[] = [
+      makeZone('z-unsorted', 'unsorted', { x: 0, y: 0, width: 320, height: 260 }),
+      makeZone('z-teal', 'teal', { x: 400, y: 0, width: 320, height: 260 }),
+    ];
+    const positions: CanvasNodePosition[] = [
+      { cardId: 'in-unsorted', x: 30, y: 60, updatedAt: 1000 },
+      { cardId: 'in-teal', x: 430, y: 60, updatedAt: 1000 },
+      { cardId: 'outside', x: 1000, y: 900, updatedAt: 1000 },
+    ];
+    const rec1 = getCardAccentColorRecord(positions, zones);
+    const rec2 = getCardAccentColorRecord(positions, zones);
+    expect(rec1).toBe(rec2);
+    expect(rec1).toEqual({ 'in-teal': 'var(--zone-teal)' });
   });
 });

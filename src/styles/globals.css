@@ -496,6 +496,14 @@
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
   }
+
+  /* Desktop borderless floating Quick Capture window must stay 100% alpha-transparent around the rounded card */
+  html[data-quick-capture="true"],
+  html[data-quick-capture="true"] body,
+  html[data-quick-capture="true"] #root {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
 }
 
 /* Theme-aware sleek scrollbar */

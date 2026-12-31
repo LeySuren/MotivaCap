@@ -24,7 +24,7 @@ import {
   getLinkedNeighbors,
   type ResolvedLinkNeighbor,
 } from '@/core/treeRules';
-import { getCardAccentColorCss, getCardZoneMap } from '@/core/zoneColors';
+import { getCardAccentColorRecord } from '@/core/zoneColors';
 import { useSubCardContextMenu } from '@/components/common/useSubCardContextMenu';
 
 const EMPTY_NEIGHBORS: ResolvedLinkNeighbor[] = [];
@@ -84,9 +84,10 @@ const FeedCardInner: React.FC<FeedCardProps> = ({
   const linkedNeighbors = useRollStore(
     useShallow((s) => getLinkedNeighbors(s.cards, s.links, card.id) ?? EMPTY_NEIGHBORS)
   );
-  const cardZoneMap = useRollStore((s) => getCardZoneMap(s.canvasPositions, s.canvasZones));
-  const ownZone = cardZoneMap.get(card.id);
-  const titleBarColor = getCardAccentColorCss(ownZone) ?? 'var(--accent)';
+  const cardAccentColors = useRollStore(
+    useShallow((s) => getCardAccentColorRecord(s.canvasPositions, s.canvasZones))
+  );
+  const titleBarColor = cardAccentColors[card.id] ?? 'var(--accent)';
 
   const excerptRef = useRef<HTMLDivElement | null>(null);
   const excerptContentRef = useRef<HTMLDivElement | null>(null);
@@ -329,8 +330,8 @@ const FeedCardInner: React.FC<FeedCardProps> = ({
           <div className="flex flex-wrap gap-1.5" {...containerProps}>
             {visibleLinkedCards.map((peer) => {
               const isMenuActive = menuTarget?.card.id === peer.id;
-              const peerZone = cardZoneMap.get(peer.id);
-              const peerDotColor = getCardAccentColorCss(peerZone) ?? 'var(--accent)';
+              const peerAccent = cardAccentColors[peer.id];
+              const peerDotColor = peerAccent ?? 'var(--accent)';
               return (
                 <button
                   key={peer.id}
@@ -352,7 +353,7 @@ const FeedCardInner: React.FC<FeedCardProps> = ({
                 >
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: peerDotColor, opacity: peerZone ? 0.95 : 0.8 }}
+                    style={{ backgroundColor: peerDotColor, opacity: peerAccent ? 0.95 : 0.8 }}
                   />
                   <span className="truncate">{peer.title}</span>
                 </button>

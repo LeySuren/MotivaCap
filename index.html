@@ -11,6 +11,10 @@
     <script>
       (function () {
         try {
+          if (window.location.search.indexOf('mode=quick-capture') !== -1) {
+            document.documentElement.setAttribute('data-quick-capture', 'true');
+            document.documentElement.style.background = 'transparent';
+          }
           var palettes = {
             'claude-code': ['#F5F4EE', '#191918'],
             'sepia-cafe': ['#EFE6D5', '#1A1512'],

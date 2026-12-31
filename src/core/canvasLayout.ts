@@ -6,9 +6,21 @@ import type {
 } from '@/types';
 import { getGraphIndex } from './treeRules';
 
-export const CANVAS_CARD_WIDTH = 236;
-export const CANVAS_CARD_ESTIMATED_HEIGHT = 176;
-export const CANVAS_GRID_STEP = 12;
+import {
+  CANVAS_CARD_ESTIMATED_HEIGHT,
+  CANVAS_CARD_WIDTH,
+  CANVAS_GRID_STEP,
+  isCardInsideZone,
+  snapToGrid,
+} from './canvasGeometry';
+
+export {
+  CANVAS_CARD_ESTIMATED_HEIGHT,
+  CANVAS_CARD_WIDTH,
+  CANVAS_GRID_STEP,
+  isCardInsideZone,
+  snapToGrid,
+};
 
 export const ZONE_PAD_TOP = 60;
 export const ZONE_PAD_X = 24;
@@ -23,30 +35,6 @@ export const ZONE_DRAG_EDGE_GRACE = 36;
 const COL_GAP = 60;
 const ROW_GAP = 64;
 const CLUSTER_GAP = 108;
-
-export function snapToGrid(value: number, step = CANVAS_GRID_STEP): number {
-  return Math.round(value / step) * step;
-}
-
-/**
- * Checks whether a card's visual center point falls inside a visual zone's bounds.
- * Pure spatial containment — no rigid hierarchy lock-in.
- */
-export function isCardInsideZone(
-  pos: { x: number; y: number },
-  zone: Pick<CanvasZone, 'x' | 'y' | 'width' | 'height'>,
-  cardWidth = CANVAS_CARD_WIDTH,
-  cardHeight = CANVAS_CARD_ESTIMATED_HEIGHT
-): boolean {
-  const cx = pos.x + cardWidth / 2;
-  const cy = pos.y + cardHeight / 2;
-  return (
-    cx >= zone.x &&
-    cx <= zone.x + zone.width &&
-    cy >= zone.y &&
-    cy <= zone.y + zone.height
-  );
-}
 
 /**
  * Returns IDs of all active cards whose center currently lies inside the given zone.
@@ -867,10 +855,12 @@ export function resolveZoneCollisionsAndProtectUnzoned(params: {
 
   // Protect unzoned cards so an expanding/pushed zone never accidentally absorbs them
   const existingCardRects: CanvasRect[] = [];
+  const rectIndexByCardId = new Map<string, number>();
   for (let i = 0; i < activeCardIds.length; i += 1) {
     const cid = activeCardIds[i];
     const pos = positionOverrides.get(cid) ?? positionByCardId.get(cid);
     if (!pos) continue;
+    rectIndexByCardId.set(cid, existingCardRects.length);
     existingCardRects.push({
       x: pos.x,
       y: pos.y,
@@ -890,13 +880,21 @@ export function resolveZoneCollisionsAndProtectUnzoned(params: {
     );
     if (!collidingZone) continue;
 
-    const otherCards = existingCardRects.filter(
-      (r) => !(r.x === pos.x && r.y === pos.y && r.height === h)
-    );
+    const ownIdx = rectIndexByCardId.get(cid);
+    const otherCards: CanvasRect[] = [];
+    for (let rIdx = 0; rIdx < existingCardRects.length; rIdx += 1) {
+      if (rIdx !== ownIdx) otherCards.push(existingCardRects[rIdx]);
+    }
     const [safeSpot] = findOpenSlotsOutsideZone(collidingZone, [h], otherCards, finalActiveRects);
     if (safeSpot) {
       positionOverrides.set(cid, safeSpot);
-      existingCardRects.push({ x: safeSpot.x, y: safeSpot.y, width: CANVAS_CARD_WIDTH, height: h });
+      const updatedRect: CanvasRect = { x: safeSpot.x, y: safeSpot.y, width: CANVAS_CARD_WIDTH, height: h };
+      if (ownIdx !== undefined) {
+        existingCardRects[ownIdx] = updatedRect;
+      } else {
+        rectIndexByCardId.set(cid, existingCardRects.length);
+        existingCardRects.push(updatedRect);
+      }
     }
   }
 

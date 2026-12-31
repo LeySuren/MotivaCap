@@ -45,12 +45,16 @@ export const QuickCaptureWindow: React.FC = () => {
 
   const titleRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const mac = isMacPlatform();
 
-  // Keep outer transparent chrome & live theme synchronized with main window
+  // Keep outer transparent chrome (#root included!) & live theme synchronized with main window
   useEffect(() => {
+    document.documentElement.setAttribute('data-quick-capture', 'true');
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
+    const rootEl = document.getElementById('root');
+    if (rootEl) rootEl.style.background = 'transparent';
     syncThemeFromStorage();
 
     const onStorage = (e: StorageEvent) => {
@@ -99,11 +103,20 @@ export const QuickCaptureWindow: React.FC = () => {
     };
   }, []);
 
-  // Dynamically resize the borderless floating window to hug content height cleanly
+  // Dynamically resize the borderless floating window to exact card height + generous shadow cushion
+  // (pt-5 = 20px, pb-9 = 36px -> 56px total vertical cushion so box-shadow is never clipped at window edge)
   useEffect(() => {
-    const baseHeight = bodyOpen ? 268 : 138;
-    const withImage = imageDataUrl ? baseHeight + 84 : baseHeight;
-    void resizeDesktopQuickCaptureWindow(withImage);
+    const syncWindowHeight = () => {
+      const cardHeight = cardRef.current?.offsetHeight ?? (bodyOpen ? 216 : 96);
+      void resizeDesktopQuickCaptureWindow(Math.ceil(cardHeight + 56));
+    };
+    syncWindowHeight();
+
+    const cardEl = cardRef.current;
+    if (!cardEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncWindowHeight());
+    ro.observe(cardEl);
+    return () => ro.disconnect();
   }, [bodyOpen, imageDataUrl]);
 
   const resetForm = useCallback(() => {
@@ -181,14 +194,16 @@ export const QuickCaptureWindow: React.FC = () => {
 
   return (
     <div
-      className="flex h-full w-full items-start justify-center p-2.5 select-none"
+      className="flex h-full w-full items-start justify-center px-7 pt-5 pb-9 select-none"
       style={{ background: 'transparent' }}
       data-testid="quick-capture-window"
     >
       <div
-        className="w-full max-w-[540px] overflow-hidden rounded-[22px] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-2xl"
+        ref={cardRef}
+        className="w-full max-w-[544px] overflow-hidden rounded-[22px] border border-[var(--border-strong)] bg-[var(--bg-card)]"
         style={{
-          boxShadow: '0 18px 48px rgba(0, 0, 0, 0.28), 0 0 0 1px color-mix(in srgb, var(--border-strong) 55%, transparent)',
+          boxShadow:
+            '0 10px 24px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
         }}
       >
         {/* Top Row: Draggable Subtle Header + Unsorted Inbox Pill */}

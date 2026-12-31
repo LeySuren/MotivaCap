@@ -266,7 +266,7 @@ export const BackupModal: React.FC = () => {
             <Settings className="h-4 w-4 text-[var(--accent)]" />
             <span>设置</span>
             <span className="rounded-full bg-[var(--secondary-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
-              v0.5.3
+              v0.5.4
             </span>
           </div>
           <button

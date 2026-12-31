@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type { ResolvedLinkEdge } from '@/core/treeRules';
 import {
@@ -11,6 +11,7 @@ interface CanvasLinksLayerProps {
   edges: readonly ResolvedLinkEdge[];
   positionByCardId: ReadonlyMap<string, { x: number; y: number }>;
   heightByCardId: ReadonlyMap<string, number>;
+  heightRevision?: number;
   matchedCardIdSet: ReadonlySet<string> | null;
   selectedEdgeId: string | null;
   tourFocusCardId?: string | null;
@@ -26,6 +27,7 @@ const CanvasLinksLayerInner: React.FC<CanvasLinksLayerProps> = ({
   edges,
   positionByCardId,
   heightByCardId,
+  heightRevision = 0,
   matchedCardIdSet,
   selectedEdgeId,
   tourFocusCardId = null,
@@ -42,11 +44,17 @@ const CanvasLinksLayerInner: React.FC<CanvasLinksLayerProps> = ({
     if (locked) setHoveredEdgeId(null);
   }, [locked]);
 
-  const computedEdges = edges
-    .map((edge) => {
+  const computedEdges = useMemo(() => {
+    void heightRevision;
+    const items: {
+      edge: ResolvedLinkEdge;
+      geom: ReturnType<typeof computeBezierLinkGeometry>;
+    }[] = [];
+    for (let i = 0; i < edges.length; i += 1) {
+      const edge = edges[i];
       const posA = positionByCardId.get(edge.sourceId);
       const posB = positionByCardId.get(edge.targetId);
-      if (!posA || !posB) return null;
+      if (!posA || !posB) continue;
       const rectA = {
         x: posA.x,
         y: posA.y,
@@ -59,16 +67,18 @@ const CanvasLinksLayerInner: React.FC<CanvasLinksLayerProps> = ({
         width: CANVAS_CARD_WIDTH,
         height: heightByCardId.get(edge.targetId) ?? CANVAS_CARD_ESTIMATED_HEIGHT,
       };
-      const geom = computeBezierLinkGeometry(rectA, rectB);
-      return { edge, geom };
-    })
-    .filter(
-      (item): item is { edge: ResolvedLinkEdge; geom: ReturnType<typeof computeBezierLinkGeometry> } =>
-        item !== null
-    );
+      items.push({ edge, geom: computeBezierLinkGeometry(rectA, rectB) });
+    }
+    return items;
+  }, [edges, positionByCardId, heightByCardId, heightRevision]);
 
-  const selectedEdgeItem =
-    selectedEdgeId ? (computedEdges.find((item) => item.edge.id === selectedEdgeId) ?? null) : null;
+  const selectedEdgeItem = useMemo(
+    () =>
+      selectedEdgeId
+        ? (computedEdges.find((item) => item.edge.id === selectedEdgeId) ?? null)
+        : null,
+    [computedEdges, selectedEdgeId]
+  );
 
   return (
     <>

@@ -11,13 +11,10 @@ import {
   isAndroidApp,
   setAndroidKeepScreenOn,
 } from '@/core/androidBridge';
-import {
-  DEFAULT_QUICK_CAPTURE_SHORTCUT,
-  EVENT_QUICK_CAPTURE_SUBMIT,
-  syncDesktopCloseToTray,
-  syncDesktopQuickCaptureShortcut,
-} from '@/core/desktopQuickCapture';
 import type { QuickCapturePayload } from '@/types';
+
+const DEFAULT_DESKTOP_QUICK_CAPTURE_SHORTCUT = 'Alt+Shift+Space';
+const DESKTOP_QUICK_CAPTURE_SUBMIT_EVENT = 'motivacap://quick-capture-submit';
 import { isWebDavConfigured } from '@/core/webdavConfig';
 import { loadCardEditorModal, loadThinkingCanvas } from '@/core/preloaders';
 import { OutlineSidebar } from '@/components/outline/OutlineSidebar';
@@ -253,13 +250,17 @@ export const App: React.FC = () => {
   // Desktop Tauri: sync user's Quick Capture global shortcut & close-to-tray preference with Rust
   useEffect(() => {
     if (!initialized || !isDesktopTauri()) return;
-    const shortcut = quickCaptureShortcut || DEFAULT_QUICK_CAPTURE_SHORTCUT;
-    void syncDesktopQuickCaptureShortcut(shortcut).catch(() => {});
+    const shortcut = quickCaptureShortcut || DEFAULT_DESKTOP_QUICK_CAPTURE_SHORTCUT;
+    void import('@/core/desktopQuickCapture')
+      .then(({ syncDesktopQuickCaptureShortcut }) => syncDesktopQuickCaptureShortcut(shortcut))
+      .catch(() => {});
   }, [initialized, quickCaptureShortcut]);
 
   useEffect(() => {
     if (!initialized || !isDesktopTauri()) return;
-    void syncDesktopCloseToTray(closeToTray ?? true).catch(() => {});
+    void import('@/core/desktopQuickCapture')
+      .then(({ syncDesktopCloseToTray }) => syncDesktopCloseToTray(closeToTray ?? true))
+      .catch(() => {});
   }, [initialized, closeToTray]);
 
   // Desktop Tauri: listen for submissions emitted by the borderless Quick Capture window
@@ -270,7 +271,7 @@ export const App: React.FC = () => {
 
     void import('@tauri-apps/api/event')
       .then(({ listen }) =>
-        listen<QuickCapturePayload>(EVENT_QUICK_CAPTURE_SUBMIT, (event) => {
+        listen<QuickCapturePayload>(DESKTOP_QUICK_CAPTURE_SUBMIT_EVENT, (event) => {
           const payload = event.payload;
           if (!payload) return;
           void useRollStore.getState().quickCaptureCards([payload]);

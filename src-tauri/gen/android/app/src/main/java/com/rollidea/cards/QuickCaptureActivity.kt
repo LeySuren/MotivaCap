@@ -40,6 +40,11 @@ class QuickCaptureActivity : AppCompatActivity() {
   private lateinit var bodyToggleBtn: TextView
   private lateinit var saveBtn: TextView
   private var bodyExpanded = false
+  private val showImeRunnable = Runnable {
+    if (isFinishing || isDestroyed) return@Runnable
+    val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.showSoftInput(titleInput, InputMethodManager.SHOW_IMPLICIT)
+  }
 
   private fun dp(value: Int): Int {
     return TypedValue.applyDimension(
@@ -293,10 +298,14 @@ class QuickCaptureActivity : AppCompatActivity() {
     ViewCompat.requestApplyInsets(rootScrim)
 
     titleInput.requestFocus()
-    titleInput.postDelayed({
-      val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-      imm?.showSoftInput(titleInput, InputMethodManager.SHOW_IMPLICIT)
-    }, 60)
+    titleInput.postDelayed(showImeRunnable, 60)
+  }
+
+  override fun onDestroy() {
+    if (::titleInput.isInitialized) {
+      titleInput.removeCallbacks(showImeRunnable)
+    }
+    super.onDestroy()
   }
 
   private fun updateSaveButtonState() {

@@ -11,14 +11,19 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    window::Color,
     Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+#[cfg(desktop)]
 pub const QUICK_CAPTURE_LABEL: &str = "quick-capture";
+#[cfg(desktop)]
 pub const DEFAULT_QUICK_CAPTURE_SHORTCUT: &str = "Alt+Shift+Space";
+#[cfg(desktop)]
 pub const EVENT_QUICK_CAPTURE_SUBMIT: &str = "motivacap://quick-capture-submit";
+#[cfg(desktop)]
 pub const EVENT_QUICK_CAPTURE_FOCUS: &str = "motivacap://quick-capture-focus";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,10 +56,11 @@ fn build_quick_capture_window(app: &AppHandle) -> Result<WebviewWindow, String> 
         WebviewUrl::App("index.html?mode=quick-capture".into()),
     )
     .title("MotivaCap 速记")
-    .inner_size(560.0, 290.0)
+    .inner_size(600.0, 164.0)
     .resizable(false)
     .decorations(false)
     .transparent(true)
+    .background_color(Color(0, 0, 0, 0))
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
@@ -82,11 +88,9 @@ pub fn show_quick_capture_internal(app: &AppHandle) {
     let _ = win.emit(EVENT_QUICK_CAPTURE_FOCUS, ());
 
     // Briefly suppress immediate focus-loss bounce right as OS hands over focus
-    let app_clone = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(220));
         BLUR_DISMISS_LOCK.store(false, Ordering::SeqCst);
-        let _ = app_clone;
     });
 }
 
@@ -170,11 +174,25 @@ fn apply_global_shortcut(app: &AppHandle, raw_shortcut: &str) -> Result<String, 
 pub fn setup_desktop_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle();
 
-    // 1. Pre-warm hidden borderless quick-capture window for <50ms instant popup
-    let _ = build_quick_capture_window(handle);
-
-    // 2. Register default global shortcut (overridden cleanly once frontend settings sync)
+    // 1. Register default global shortcut immediately (<1ms; overridden once frontend settings sync)
     let _ = apply_global_shortcut(handle, DEFAULT_QUICK_CAPTURE_SHORTCUT);
+
+    // 2. Defer pre-warming the hidden borderless quick-capture WebView until after main window
+    //    finishes cold-start first paint — eliminating CPU/I/O contention at startup while still
+    //    keeping subsequent shortcut popups <50ms instant (if triggered earlier, it builds on demand).
+    let prewarm_handle = handle.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2400));
+        if IS_QUITTING.load(Ordering::SeqCst) {
+            return;
+        }
+        let main_thread_handle = prewarm_handle.clone();
+        let _ = prewarm_handle.run_on_main_thread(move || {
+            if !IS_QUITTING.load(Ordering::SeqCst) {
+                let _ = build_quick_capture_window(&main_thread_handle);
+            }
+        });
+    });
 
     // 3. Build native Menu Bar (macOS) / System Tray (Windows) icon
     let quick_item = MenuItem::with_id(handle, "quick_capture", "快速新建卡片", true, None::<&str>)?;
@@ -303,8 +321,8 @@ pub fn set_close_to_tray(enabled: bool) {
 pub fn resize_quick_capture_window(app: AppHandle, height: f64) {
     #[cfg(desktop)]
     if let Some(win) = app.get_webview_window(QUICK_CAPTURE_LABEL) {
-        let clamped = height.clamp(120.0, 440.0);
-        let _ = win.set_size(tauri::LogicalSize::new(560.0, clamped));
+        let clamped = height.clamp(136.0, 480.0);
+        let _ = win.set_size(tauri::LogicalSize::new(600.0, clamped));
     }
     #[cfg(not(desktop))]
     let _ = (app, height);

@@ -8,7 +8,7 @@ import {
   CANVAS_CARD_ESTIMATED_HEIGHT,
   CANVAS_CARD_WIDTH,
   isCardInsideZone,
-} from './canvasLayout';
+} from './canvasGeometry';
 
 export interface ZoneColorDef {
   readonly id: ZoneColorId;
@@ -195,10 +195,25 @@ export function normalizeAndDedupeZones(
   };
 }
 
+const EMPTY_CARD_ZONE_MAP = new Map<string, CanvasZone>();
+const EMPTY_CARD_ACCENT_RECORD: Record<string, string> = {};
+
 const cardZoneMapCache = new WeakMap<
   readonly CanvasNodePosition[],
   WeakMap<readonly CanvasZone[], Map<string, CanvasZone>>
 >();
+
+const cardAccentRecordCache = new WeakMap<
+  readonly CanvasNodePosition[],
+  WeakMap<readonly CanvasZone[], Record<string, string>>
+>();
+
+function hasActiveZone(canvasZones: readonly CanvasZone[]): boolean {
+  for (let i = 0; i < canvasZones.length; i += 1) {
+    if (canvasZones[i].deletedAt === null) return true;
+  }
+  return false;
+}
 
 /**
  * Nested WeakMap-memoized spatial index: maps cardId -> owning active CanvasZone.
@@ -210,6 +225,10 @@ export function getCardZoneMap(
   canvasZones: readonly CanvasZone[],
   heightByCardId?: ReadonlyMap<string, number>
 ): Map<string, CanvasZone> {
+  if (canvasPositions.length === 0 || !hasActiveZone(canvasZones)) {
+    return EMPTY_CARD_ZONE_MAP;
+  }
+
   if (!heightByCardId) {
     let inner = cardZoneMapCache.get(canvasPositions);
     if (inner) {
@@ -226,6 +245,48 @@ export function getCardZoneMap(
   }
 
   return computeCardZoneMap(canvasPositions, canvasZones, heightByCardId);
+}
+
+/**
+ * WeakMap-memoized compact map of `cardId -> 'var(--zone-*)'` for cards inside a colored zone.
+ * Unzoned cards and cards in neutral `Unsorted` are omitted so selectors wrapped with `useShallow`
+ * avoid re-rendering sidebars/feeds whenever canvas cards move without changing category colors.
+ */
+export function getCardAccentColorRecord(
+  canvasPositions: readonly CanvasNodePosition[],
+  canvasZones: readonly CanvasZone[]
+): Record<string, string> {
+  if (canvasPositions.length === 0 || !hasActiveZone(canvasZones)) {
+    return EMPTY_CARD_ACCENT_RECORD;
+  }
+
+  let inner = cardAccentRecordCache.get(canvasPositions);
+  if (inner) {
+    const hit = inner.get(canvasZones);
+    if (hit) return hit;
+  } else {
+    inner = new WeakMap();
+    cardAccentRecordCache.set(canvasPositions, inner);
+  }
+
+  const zoneMap = getCardZoneMap(canvasPositions, canvasZones);
+  if (zoneMap.size === 0) {
+    inner.set(canvasZones, EMPTY_CARD_ACCENT_RECORD);
+    return EMPTY_CARD_ACCENT_RECORD;
+  }
+
+  const record: Record<string, string> = {};
+  let count = 0;
+  for (const [cardId, zone] of zoneMap.entries()) {
+    const css = getCardAccentColorCss(zone);
+    if (css) {
+      record[cardId] = css;
+      count += 1;
+    }
+  }
+  const result = count === 0 ? EMPTY_CARD_ACCENT_RECORD : record;
+  inner.set(canvasZones, result);
+  return result;
 }
 
 function computeCardZoneMap(

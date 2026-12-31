@@ -19,6 +19,9 @@ object QuickCaptureInbox {
   @Volatile
   private var onInboxUpdatedListener: (() -> Unit)? = null
 
+  @Volatile
+  private var knownEmpty = false
+
   fun setOnInboxUpdatedListener(listener: (() -> Unit)?) {
     onInboxUpdatedListener = listener
   }
@@ -39,6 +42,7 @@ object QuickCaptureInbox {
       }
       arr.put(entry)
       writeAtomicLocked(file, arr.toString())
+      knownEmpty = false
     }
 
     try {
@@ -50,12 +54,22 @@ object QuickCaptureInbox {
   }
 
   fun drainAsJson(context: Context): String {
+    if (knownEmpty) return "[]"
     synchronized(lock) {
+      if (knownEmpty) return "[]"
       val file = File(context.applicationContext.filesDir, FILE_NAME)
-      if (!file.exists()) return "[]"
+      if (!file.exists()) {
+        knownEmpty = true
+        return "[]"
+      }
       val arr = readArrayLocked(file)
-      if (arr.length() == 0) return "[]"
-      writeAtomicLocked(file, "[]")
+      if (arr.length() == 0) {
+        file.delete()
+        knownEmpty = true
+        return "[]"
+      }
+      file.delete()
+      knownEmpty = true
       return arr.toString()
     }
   }

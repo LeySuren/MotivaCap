@@ -41,13 +41,6 @@ import {
   resolveWikiLinkCard,
 } from '@/core/treeRules';
 import {
-  computeAutoClusterLayout,
-  planAssignCardsToZone,
-  planAutoFitZonesAfterCardRemoval,
-  planCanvasCardMoveWithAutoFit,
-  resolveAllCanvasPositions,
-} from '@/core/canvasLayout';
-import {
   getUsedZoneColorMap,
   getZoneColorDef,
   isUnsortedZone,
@@ -58,6 +51,12 @@ import {
   UNSORTED_ZONE_TITLE,
   UNSORTED_ZONE_TONE,
 } from '@/core/zoneColors';
+
+let canvasLayoutPromise: Promise<typeof import('@/core/canvasLayout')> | null = null;
+function loadCanvasLayout(): Promise<typeof import('@/core/canvasLayout')> {
+  canvasLayoutPromise ??= import('@/core/canvasLayout');
+  return canvasLayoutPromise;
+}
 import type { ParsedMarkdownDraft } from '@/core/markdownImport';
 import type { ImportResult } from '@/core/backupZip';
 import { toggleTaskCheckboxInMarkdown } from '@/core/taskToggle';
@@ -1446,6 +1445,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
     let nextCanvasPositions = canvasPositions;
     let nextCanvasZones = canvasZones;
     if (!existing && draft.initialCanvasPos) {
+      const { planCanvasCardMoveWithAutoFit } = await loadCanvasLayout();
       const moved = planCanvasCardMoveWithAutoFit({
         activeCards: getActiveCards(nextCards),
         canvasPositions,
@@ -1633,6 +1633,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
       nextSortOrder += 1;
     }
 
+    const { resolveAllCanvasPositions, planAssignCardsToZone } = await loadCanvasLayout();
     const { cards, links, canvasPositions, canvasZones, playStates, settings } = get();
     const prevActiveCards = getActiveCards(cards);
     const nextCards = [...cards, ...createdCards];
@@ -1748,6 +1749,11 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async softDeleteCard(cardId) {
+    const initialZones = get().canvasZones;
+    const layoutMod = initialZones.some((z) => z.deletedAt === null)
+      ? await loadCanvasLayout()
+      : null;
+
     const {
       cards,
       links,
@@ -1779,13 +1785,15 @@ export const useRollStore = create<RollStore>((set, get) => ({
       ? { ...playStates, [deckState.deckKey]: deckState }
       : playStates;
 
-    const zoneFit = planAutoFitZonesAfterCardRemoval({
-      remainingActiveCards: getActiveCards(nextCards),
-      canvasPositions,
-      canvasZones,
-      removedCardIds: [cardId],
-      now,
-    });
+    const zoneFit = layoutMod
+      ? layoutMod.planAutoFitZonesAfterCardRemoval({
+          remainingActiveCards: getActiveCards(nextCards),
+          canvasPositions,
+          canvasZones,
+          removedCardIds: [cardId],
+          now,
+        })
+      : { nextZones: canvasZones, changed: false };
 
     const cleanedTrail = linkTrail.filter((id) => id !== cardId);
     const nextRoaming = roamingCardId === cardId ? null : roamingCardId;
@@ -1827,6 +1835,10 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async batchSoftDeleteCards(cardIds) {
+    const layoutMod = get().canvasZones.some((z) => z.deletedAt === null)
+      ? await loadCanvasLayout()
+      : null;
+
     const { cards, links, canvasPositions, canvasZones, scope, playStates, settings } = get();
     const activeById = getCardIndex(cards).activeById;
     const idsToDelete = new Set<string>();
@@ -1840,13 +1852,15 @@ export const useRollStore = create<RollStore>((set, get) => ({
       idsToDelete.has(c.id) ? { ...c, deletedAt: now, updatedAt: now } : c
     );
 
-    const zoneFit = planAutoFitZonesAfterCardRemoval({
-      remainingActiveCards: getActiveCards(nextCards),
-      canvasPositions,
-      canvasZones,
-      removedCardIds: Array.from(idsToDelete),
-      now,
-    });
+    const zoneFit = layoutMod
+      ? layoutMod.planAutoFitZonesAfterCardRemoval({
+          remainingActiveCards: getActiveCards(nextCards),
+          canvasPositions,
+          canvasZones,
+          removedCardIds: Array.from(idsToDelete),
+          now,
+        })
+      : { nextZones: canvasZones, changed: false };
 
     await persistCardsBatch(
       getStorage(),
@@ -1901,6 +1915,13 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async restoreCard(cardId) {
+    const initialState = get();
+    const initialSavedPos = initialState.canvasPositions.find((p) => p.cardId === cardId);
+    const layoutMod =
+      initialSavedPos && initialState.canvasZones.some((z) => z.deletedAt === null)
+        ? await loadCanvasLayout()
+        : null;
+
     const { cards, links, canvasPositions, canvasZones, scope, playStates } = get();
     const target = cards.find((c) => c.id === cardId);
     if (!target) return;
@@ -1930,8 +1951,8 @@ export const useRollStore = create<RollStore>((set, get) => ({
     let nextPositions = canvasPositions;
     let nextZones = canvasZones;
     let graphChanged = false;
-    if (savedPos && canvasZones.some((z) => z.deletedAt === null)) {
-      const refit = planCanvasCardMoveWithAutoFit({
+    if (savedPos && layoutMod && canvasZones.some((z) => z.deletedAt === null)) {
+      const refit = layoutMod.planCanvasCardMoveWithAutoFit({
         activeCards: getActiveCards(nextCards),
         canvasPositions,
         canvasZones,
@@ -1975,16 +1996,22 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async permanentlyDeleteCard(cardId) {
+    const layoutMod = get().canvasZones.some((z) => z.deletedAt === null)
+      ? await loadCanvasLayout()
+      : null;
+
     const now = Date.now();
     const { cards, links, canvasPositions, canvasZones } = get();
     const remainingActive = getActiveCards(cards).filter((c) => c.id !== cardId);
-    const zoneFit = planAutoFitZonesAfterCardRemoval({
-      remainingActiveCards: remainingActive,
-      canvasPositions,
-      canvasZones,
-      removedCardIds: [cardId],
-      now,
-    });
+    const zoneFit = layoutMod
+      ? layoutMod.planAutoFitZonesAfterCardRemoval({
+          remainingActiveCards: remainingActive,
+          canvasPositions,
+          canvasZones,
+          removedCardIds: [cardId],
+          now,
+        })
+      : { nextZones: canvasZones, changed: false };
     const nextLinks = links.map((l) =>
       l.sourceId === cardId || l.targetId === cardId
         ? { ...l, deletedAt: l.deletedAt ?? now, updatedAt: now }
@@ -2166,6 +2193,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
   async commitCanvasCardMove(movedCards, opts) {
     if (movedCards.length === 0) return;
+    const { resolveAllCanvasPositions, planCanvasCardMoveWithAutoFit } = await loadCanvasLayout();
     const { cards, links, canvasPositions, canvasZones, settings } = get();
     const activeCards = getActiveCards(cards);
     const now = Date.now();
@@ -2205,6 +2233,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
   async assignCardsToZoneColor(cardIds, colorId, opts) {
     if (cardIds.length === 0) return null;
+    const { resolveAllCanvasPositions, planAssignCardsToZone } = await loadCanvasLayout();
     const { cards, links, canvasPositions, canvasZones, settings } = get();
     const activeCards = getActiveCards(cards);
     const activeSet = new Set(activeCards.map((c) => c.id));
@@ -2294,6 +2323,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async autoArrangeCanvas() {
+    const { computeAutoClusterLayout } = await loadCanvasLayout();
     const { cards, links, canvasPositions, canvasZones, settings } = get();
     const activeCards = getActiveCards(cards);
     if (activeCards.length === 0) return;
