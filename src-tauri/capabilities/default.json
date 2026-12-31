@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default Rollidea capabilities for macOS and Android",
-  "windows": ["main"],
+  "windows": ["main", "quick-capture"],
   "platforms": ["macOS", "android", "windows", "linux", "iOS"],
   "permissions": [
     "core:default",

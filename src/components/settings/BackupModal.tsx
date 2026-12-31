@@ -9,21 +9,41 @@ import {
   FileUp,
   HardDrive,
   Keyboard,
+  LayoutGrid,
   Monitor,
   Moon,
   Palette,
   RefreshCw,
+  RotateCcw,
   Settings,
+  SlidersHorizontal,
   Sun,
   Upload,
   Wifi,
   X,
+  Zap,
 } from 'lucide-react';
 import type { ThemeMode, WebDavConfig } from '@/types';
 import { useRollStore } from '@/store/useRollStore';
 import { THEME_PALETTES } from '@/core/themes';
 import type { LoadMarkdownBatchResult } from '@/core/markdownImport';
 import { isTauriRuntime } from '@/storage';
+import {
+  DEFAULT_QUICK_CAPTURE_SHORTCUT,
+  formatAcceleratorLabel,
+  isDesktopTauriRuntime,
+  keyboardEventToAccelerator,
+  openDesktopQuickCaptureWindow,
+  syncDesktopCloseToTray,
+  syncDesktopQuickCaptureShortcut,
+} from '@/core/desktopQuickCapture';
+import {
+  hasAndroidQuickCaptureBridge,
+  isAndroidApp,
+  openAndroidQuickCaptureDialog,
+  requestAddAndroidQuickSettingsTile,
+  requestPinAndroidQuickCaptureWidget,
+} from '@/core/androidBridge';
 
 type SettingsTab = 'appearance' | 'sync' | 'data';
 
@@ -59,8 +79,43 @@ export const BackupModal: React.FC = () => {
   const [testingDav, setTestingDav] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [davDraft, setDavDraft] = useState<WebDavConfig>(settings.webdav);
+  const [recordingShortcut, setRecordingShortcut] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mdInputRef = useRef<HTMLInputElement | null>(null);
+
+  const desktopNative = isDesktopTauriRuntime();
+  const androidNative = isAndroidApp() && hasAndroidQuickCaptureBridge();
+  const activeShortcut = settings.quickCaptureShortcut || DEFAULT_QUICK_CAPTURE_SHORTCUT;
+  const closeToTrayEnabled = settings.closeToTray ?? true;
+
+  useEffect(() => {
+    if (!recordingShortcut) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingShortcut(false);
+        return;
+      }
+      const accel = keyboardEventToAccelerator(e);
+      if (!accel) return;
+      setRecordingShortcut(false);
+      void (async () => {
+        try {
+          await syncDesktopQuickCaptureShortcut(accel);
+          await updateSettings({ quickCaptureShortcut: accel });
+          notify(`已将全局速记快捷键设为 ${formatAcceleratorLabel(accel)}`, 'success');
+        } catch (err) {
+          notify(
+            err instanceof Error ? err.message : '注册全局快捷键失败，请换一个组合键',
+            'error'
+          );
+        }
+      })();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [recordingShortcut, updateSettings, notify]);
 
   useEffect(() => {
     if (backupOpen) {
@@ -211,7 +266,7 @@ export const BackupModal: React.FC = () => {
             <Settings className="h-4 w-4 text-[var(--accent)]" />
             <span>设置</span>
             <span className="rounded-full bg-[var(--secondary-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
-              v0.5.1
+              v0.5.3
             </span>
           </div>
           <button
@@ -354,6 +409,174 @@ export const BackupModal: React.FC = () => {
                 </div>
               </div>
 
+              {/* System-Level Quick Capture Controls (Desktop Global Shortcut & Tray / Android Tile & Widget) */}
+              {!isAndroidApp() && (
+                <div
+                  className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card-subtle)] p-4"
+                  data-testid="quick-capture-desktop-settings"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <Zap className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      全局极速新建卡片
+                    </div>
+                    {desktopNative && (
+                      <button
+                        type="button"
+                        onClick={() => void openDesktopQuickCaptureWindow()}
+                        className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-soft-text)] transition hover:bg-[var(--accent-soft-hover)] active:scale-95"
+                        data-testid="quick-capture-test-btn"
+                      >
+                        试弹一下
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    在任意软件中按下快捷键或点击托盘图标，瞬弹无边框速记框，记录内容自动归入画布「Unsorted」收集框。
+                  </p>
+
+                  {/* Shortcut Recorder Row */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      全局唤起快捷键
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setRecordingShortcut((v) => !v)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          recordingShortcut
+                            ? 'animate-pulse border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-soft-text)]'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-card-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]'
+                        }`}
+                        data-testid="quick-capture-shortcut-btn"
+                      >
+                        {recordingShortcut
+                          ? '请按下组合键（Esc 取消）'
+                          : formatAcceleratorLabel(activeShortcut)}
+                      </button>
+                      {activeShortcut !== DEFAULT_QUICK_CAPTURE_SHORTCUT && (
+                        <button
+                          type="button"
+                          title="恢复默认快捷键"
+                          aria-label="恢复默认快捷键"
+                          onClick={() => {
+                            void (async () => {
+                              try {
+                                await syncDesktopQuickCaptureShortcut(
+                                  DEFAULT_QUICK_CAPTURE_SHORTCUT
+                                );
+                                await updateSettings({
+                                  quickCaptureShortcut: DEFAULT_QUICK_CAPTURE_SHORTCUT,
+                                });
+                                notify('已恢复默认全局速记快捷键', 'info');
+                              } catch (err) {
+                                notify(
+                                  err instanceof Error ? err.message : '恢复默认快捷键失败',
+                                  'error'
+                                );
+                              }
+                            })();
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
+                          data-testid="quick-capture-shortcut-reset-btn"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Close-to-Tray Toggle */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-primary)]">
+                        关闭主窗口时常驻托盘
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-muted)]">
+                        保持后台极速待命，右键托盘图标可彻底退出
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={closeToTrayEnabled}
+                      onClick={() => {
+                        const next = !closeToTrayEnabled;
+                        void syncDesktopCloseToTray(next);
+                        void updateSettings({ closeToTray: next });
+                      }}
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                        closeToTrayEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--secondary-soft)]'
+                      }`}
+                      data-testid="quick-capture-close-to-tray-toggle"
+                    >
+                      <span
+                        className={`block h-4.5 w-4.5 translate-y-[0.5px] rounded-full bg-white shadow transition-transform ${
+                          closeToTrayEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {androidNative && (
+                <div
+                  className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card-subtle)] p-4"
+                  data-testid="quick-capture-android-settings"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <Zap className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      系统级极速新建卡片
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openAndroidQuickCaptureDialog();
+                      }}
+                      className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-soft-text)] transition active:scale-95"
+                    >
+                      预览速记框
+                    </button>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    无需打开主界面，直接通过右上角下拉控制中心磁贴或桌面小组件秒记灵感，自动收集至画布「Unsorted」框。
+                  </p>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = requestAddAndroidQuickSettingsTile();
+                        if (!ok) {
+                          notify('请在右上角下拉控制中心点「编辑」，手动添加「MotivaCap 速记」磁贴', 'info');
+                        }
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs font-semibold text-[var(--accent-soft-text)] transition active:scale-[0.99]"
+                      data-testid="android-add-qs-tile-btn"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      添加到右上角控制中心磁贴
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = requestPinAndroidQuickCaptureWidget();
+                        if (!ok) {
+                          notify('长按手机桌面空白处 → 添加小组件 → 选择「MotivaCap 速记」', 'info');
+                        }
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] transition active:scale-[0.99]"
+                      data-testid="android-pin-widget-btn"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      添加 Flomo 风格桌面小组件
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Desktop-only Keyboard Shortcuts Cheat-Sheet */}
               <div className="hidden space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card-subtle)] p-4 sm:block">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
@@ -362,12 +585,14 @@ export const BackupModal: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 pt-1 text-[11.5px] text-[var(--text-secondary)]">
                   <div className="flex justify-between">
-                    <span>上 / 下一张卡</span>
-                    <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">↑ / ↓</kbd>
+                    <span>全局极速建卡</span>
+                    <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">
+                      {formatAcceleratorLabel(activeShortcut)}
+                    </kbd>
                   </div>
                   <div className="flex justify-between">
-                    <span>进入主题卡组</span>
-                    <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">→ / Enter</kbd>
+                    <span>上 / 下一张卡</span>
+                    <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">↑ / ↓</kbd>
                   </div>
                   <div className="flex justify-between">
                     <span>返回上一层</span>
@@ -386,8 +611,8 @@ export const BackupModal: React.FC = () => {
                     <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">E</kbd>
                   </div>
                   <div className="flex justify-between">
-                    <span>移动到…</span>
-                    <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">M</kbd>
+                    <span>管理双链</span>
+                    <kbd className="rounded bg-[var(--secondary-soft)] px-1.5 text-[var(--text-primary)]">L</kbd>
                   </div>
                   <div className="flex justify-between">
                     <span>自动轮播开关</span>

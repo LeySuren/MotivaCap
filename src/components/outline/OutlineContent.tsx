@@ -16,7 +16,7 @@ import { useSubCardContextMenu } from '@/components/common/useSubCardContextMenu
 import { useRollStore } from '@/store/useRollStore';
 import { isWebDavConfigured } from '@/core/webdavConfig';
 import { getCardIndex, getGraphIndex, searchCards } from '@/core/treeRules';
-import { getCardZoneMap, getZoneCssVar } from '@/core/zoneColors';
+import { getCardAccentColorCss, getCardZoneMap } from '@/core/zoneColors';
 
 const LazyCardActionMenu = lazy(() => import('@/components/feed/CardActionMenu'));
 
@@ -296,7 +296,7 @@ const OutlineContentInner: React.FC<{
                           style={{
                             backgroundColor: (() => {
                               const z = cardZoneMap.get(card.id);
-                              return z ? getZoneCssVar(z.tone) : 'var(--accent)';
+                              return getCardAccentColorCss(z) ?? 'var(--accent)';
                             })(),
                             opacity: cardZoneMap.has(card.id) ? 0.95 : 0.7,
                           }}

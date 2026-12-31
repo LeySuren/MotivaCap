@@ -61,6 +61,10 @@ declare global {
     RollideaAndroid?: {
       setSystemBars?: (bgHex: string, isLight: boolean) => void;
       setKeepScreenOn?: (enabled: boolean) => void;
+      drainQuickCaptureInbox?: () => string;
+      requestAddQuickSettingsTile?: () => boolean;
+      requestPinQuickCaptureWidget?: () => boolean;
+      openQuickCaptureDialog?: () => boolean;
     };
   }
 }

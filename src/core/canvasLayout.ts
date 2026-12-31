@@ -1286,7 +1286,8 @@ export function planAssignCardsToZone(params: {
     const estZoneW = Math.max(ZONE_MIN_WIDTH, snapToGrid(estContentW + ZONE_PAD_X * 2));
     const estZoneH = Math.max(ZONE_MIN_HEIGHT, snapToGrid(estContentH + ZONE_PAD_TOP + ZONE_PAD_BOTTOM));
 
-    const firstPos = posMap.get(uniqueCardIds[0]) ?? { x: 160, y: 160 };
+    const hasExistingFirstPos = posMap.has(uniqueCardIds[0]);
+    const firstPos = posMap.get(uniqueCardIds[0]) ?? { x: 84, y: 120 };
     const existingZoneRects: CanvasRect[] = activeZones.map((z) => ({
       x: z.x,
       y: z.y,
@@ -1297,10 +1298,13 @@ export function planAssignCardsToZone(params: {
     const movedPosMap = new Map<string, { x: number; y: number }>();
 
     // Single unzoned card in open space -> wrap right around it in place!
+    // (For brand-new cards without prior canvas coords, e.g. Quick Capture into Unsorted, always place in clean open spot)
     let newZoneBounds: CanvasRect;
     if (
       uniqueCardIds.length === 1 &&
+      hasExistingFirstPos &&
       !anyWasInOldZone &&
+      createZoneSpec.tone !== 'unsorted' &&
       !existingZoneRects.some((z) =>
         rectsIntersect(
           {
@@ -1319,9 +1323,19 @@ export function planAssignCardsToZone(params: {
         [{ x: firstPos.x, y: firstPos.y, width: CANVAS_CARD_WIDTH, height: incomingHeights[0] }]
       );
     } else {
+      const preferredOriginX = hasExistingFirstPos
+        ? firstPos.x - ZONE_PAD_X
+        : existingZoneRects.length > 0
+          ? Math.min(...existingZoneRects.map((z) => z.x))
+          : 60;
+      const preferredOriginY = hasExistingFirstPos
+        ? firstPos.y - ZONE_PAD_TOP
+        : existingZoneRects.length > 0
+          ? Math.max(...existingZoneRects.map((z) => z.y + z.height)) + ZONE_COLLISION_GAP + 12
+          : 60;
       const origin = findOpenOriginForNewZone(
-        firstPos.x - ZONE_PAD_X,
-        firstPos.y - ZONE_PAD_TOP,
+        preferredOriginX,
+        preferredOriginY,
         estZoneW,
         estZoneH,
         existingZoneRects

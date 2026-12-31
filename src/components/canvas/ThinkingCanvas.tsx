@@ -43,9 +43,10 @@ import {
 } from '@/core/canvasLayout';
 import { preloadCardEditor } from '@/core/preloaders';
 import {
+  getCardAccentColorCss,
   getCardZoneMap,
   getUsedZoneColorMap,
-  getZoneCssVar,
+  isUnsortedZone,
   MAX_CANVAS_ZONES,
   normalizeZoneTone,
   ZONE_COLOR_PALETTE,
@@ -175,6 +176,10 @@ const ThinkingCanvasInner: React.FC = () => {
     () => rawZones.filter((z) => z.deletedAt === null),
     [rawZones]
   );
+  const coloredZoneCount = useMemo(
+    () => activeZones.filter((z) => !isUnsortedZone(z)).length,
+    [activeZones]
+  );
   const usedZoneByColor = useMemo(() => getUsedZoneColorMap(activeZones), [activeZones]);
 
   // Resolve canonical positions for every active card (auto-places any card without saved coords)
@@ -276,7 +281,7 @@ const ThinkingCanvasInner: React.FC = () => {
 
   const tourFocusCardId = tourActive ? (tourQueue[tourIndex] ?? null) : null;
   const tourFocusZone = tourFocusCardId ? (resolvedCardZoneMap.get(tourFocusCardId) ?? null) : null;
-  const tourFocusColor = tourFocusZone ? getZoneCssVar(tourFocusZone.tone) : null;
+  const tourFocusColor = getCardAccentColorCss(tourFocusZone);
   const tourNeighborIdSet = useMemo<ReadonlySet<string>>(() => {
     if (!tourFocusCardId) return new Set<string>();
     const nbs = graphIndex.neighborsByCardId.get(tourFocusCardId) ?? [];
@@ -2070,8 +2075,8 @@ const ThinkingCanvasInner: React.FC = () => {
               x={pos.x}
               y={pos.y}
               linkCount={linkCount}
-              accentColor={owningZone ? getZoneCssVar(owningZone.tone) : null}
-              zoneColorId={owningZone ? normalizeZoneTone(owningZone.tone) : null}
+              accentColor={getCardAccentColorCss(owningZone)}
+              zoneColorId={owningZone && !isUnsortedZone(owningZone) ? normalizeZoneTone(owningZone.tone) : null}
               owningZoneTitle={owningZone?.title ?? null}
               usedZoneByColor={usedZoneByColor}
               colorPickerOpen={!tourActive && !canvasLocked && colorPickerCardId === card.id}
@@ -2349,13 +2354,13 @@ const ThinkingCanvasInner: React.FC = () => {
               <button
                 type="button"
                 title={
-                  activeZones.length >= MAX_CANVAS_ZONES
-                    ? `已达到 ${MAX_CANVAS_ZONES} 个思考分区上限（每个分区颜色唯一）`
-                    : `新建思考分区（自动分配唯一颜色，剩余 ${MAX_CANVAS_ZONES - activeZones.length} 色）`
+                  coloredZoneCount >= MAX_CANVAS_ZONES
+                    ? `已达到 ${MAX_CANVAS_ZONES} 个彩色思考分区上限（每个分区颜色唯一）`
+                    : `新建思考分区（自动分配唯一颜色，剩余 ${MAX_CANVAS_ZONES - coloredZoneCount} 色）`
                 }
                 onClick={handleCreateZoneAtCenter}
                 className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition active:scale-95 ${
-                  activeZones.length >= MAX_CANVAS_ZONES
+                  coloredZoneCount >= MAX_CANVAS_ZONES
                     ? 'text-[var(--text-muted)] opacity-55'
                     : 'text-[var(--text-primary)] hover:bg-[var(--bg-control-hover)]'
                 }`}

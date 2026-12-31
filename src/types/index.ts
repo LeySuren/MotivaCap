@@ -52,7 +52,9 @@ export type ZoneColorId =
 
 /** Legacy v0.5.0 tone names kept for lossless storage/sync deserialization */
 export type LegacyCanvasZoneTone = 'neutral' | 'accent' | 'warm' | 'cool';
-export type CanvasZoneTone = ZoneColorId | LegacyCanvasZoneTone;
+/** Special neutral system inbox zone (does not occupy any of the 8 unique category hues) */
+export type UnsortedZoneTone = 'unsorted';
+export type CanvasZoneTone = ZoneColorId | UnsortedZoneTone | LegacyCanvasZoneTone;
 
 export interface CanvasZone {
   id: string;
@@ -170,6 +172,18 @@ export interface AppSettings {
   activeRollGroupId: string | null;
   /** @deprecated Legacy pre-v0.4.1 exclusion list, auto-migrated into rollGroups on startup */
   excludedTopicIds: string[];
+  /** Desktop-only global shortcut accelerator for system-wide Quick Capture (default 'Alt+Shift+Space') */
+  quickCaptureShortcut?: string;
+  /** Desktop-only: hide main window to system tray / menu bar on close so Quick Capture stays instant */
+  closeToTray?: boolean;
+}
+
+export interface QuickCapturePayload {
+  title: string;
+  contentMd?: string;
+  /** Optional pasted clipboard image as data URL (desktop Quick Capture) */
+  imageDataUrl?: string | null;
+  createdAt?: number;
 }
 
 export interface CardDraft {

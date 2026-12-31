@@ -1,8 +1,9 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { Edit3, GripHorizontal, Trash2 } from 'lucide-react';
+import { Edit3, GripHorizontal, Inbox, Trash2 } from 'lucide-react';
 import type { CanvasZone, CanvasZoneTone, ZoneColorId } from '@/types';
 import {
   getZoneCssVar,
+  isUnsortedZone,
   normalizeZoneTone,
   ZONE_COLOR_PALETTE,
 } from '@/core/zoneColors';
@@ -57,7 +58,8 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
   const [titleDraft, setTitleDraft] = useState(zone.title);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const normalizedTone = normalizeZoneTone(zone.tone);
+  const unsorted = isUnsortedZone(zone);
+  const normalizedTone = unsorted ? 'unsorted' : normalizeZoneTone(zone.tone);
   const toneVar = getZoneCssVar(normalizedTone);
 
   useEffect(() => {
@@ -102,20 +104,26 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
     <div
       ref={(el) => registerEl(zone.id, el)}
       style={{
-        backgroundColor:
-          isDropTarget && !locked
+        backgroundColor: unsorted
+          ? isDropTarget && !locked
+            ? 'color-mix(in srgb, var(--text-muted) 15%, var(--bg-card))'
+            : 'color-mix(in srgb, var(--text-muted) 8%, var(--bg-card))'
+          : isDropTarget && !locked
             ? `color-mix(in srgb, ${toneVar} 23%, var(--bg-card))`
             : `color-mix(in srgb, ${toneVar} 16%, var(--bg-card))`,
-        borderColor:
-          isDropTarget && !locked
+        borderColor: unsorted
+          ? isDropTarget && !locked
+            ? 'var(--text-secondary)'
+            : 'color-mix(in srgb, var(--text-muted) 48%, var(--border-subtle))'
+          : isDropTarget && !locked
             ? toneVar
             : `color-mix(in srgb, ${toneVar} 74%, var(--border-subtle))`,
         borderStyle: isDropTarget && !locked ? 'solid' : 'dashed',
         boxShadow:
           isDropTarget && !locked
-            ? `0 0 0 3px color-mix(in srgb, ${toneVar} 72%, transparent), 0 14px 36px color-mix(in srgb, ${toneVar} 22%, transparent)`
+            ? `0 0 0 3px color-mix(in srgb, ${toneVar} 55%, transparent), 0 14px 36px color-mix(in srgb, ${toneVar} 18%, transparent)`
             : selected && !locked
-              ? `0 0 0 2.5px color-mix(in srgb, ${toneVar} 65%, transparent), 0 12px 32px color-mix(in srgb, ${toneVar} 14%, transparent)`
+              ? `0 0 0 2.5px color-mix(in srgb, ${toneVar} 55%, transparent), 0 12px 32px color-mix(in srgb, ${toneVar} 12%, transparent)`
               : undefined,
         left: `${zone.x}px`,
         top: `${zone.y}px`,
@@ -157,11 +165,19 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
               style={{ color: toneVar }}
             />
           )}
-          <span
-            aria-hidden="true"
-            className="h-2.5 w-2.5 shrink-0 rounded-full shadow-xs"
-            style={{ backgroundColor: toneVar }}
-          />
+          {unsorted ? (
+            <Inbox
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0"
+              style={{ color: 'var(--text-secondary)' }}
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 shrink-0 rounded-full shadow-xs"
+              style={{ backgroundColor: toneVar }}
+            />
+          )}
           {editingTitle && !locked ? (
             <input
               ref={inputRef}
@@ -239,60 +255,61 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
             }`}
           >
             <div className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 py-1 shadow-lg">
-              {ZONE_COLOR_PALETTE.map((c) => {
-                const isCurrent = normalizedTone === c.id;
-                const owner = occupiedColorOwners.get(c.id);
-                const isOccupied = Boolean(owner);
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    disabled={isOccupied}
-                    aria-label={
-                      isOccupied
-                        ? `${c.label}（已被「${owner!.title}」占用）`
-                        : `设为${c.label}`
-                    }
-                    title={
-                      isOccupied
-                        ? `${c.label} · 已被「${owner!.title}」占用`
-                        : isCurrent
-                          ? `当前颜色：${c.label}`
-                          : `切换为「${c.label}」`
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isOccupied || isCurrent) return;
-                      onChangeTone(zone.id, c.id);
-                    }}
-                    className={`relative flex h-4 w-4 items-center justify-center rounded-full border transition-transform ${
-                      isOccupied
-                        ? 'cursor-not-allowed border-transparent opacity-25'
-                        : isCurrent
-                          ? 'scale-115 border-[var(--text-primary)] ring-2 ring-[var(--bg-card)]'
-                          : 'cursor-pointer border-transparent opacity-90 hover:scale-120'
-                    }`}
-                    style={{ backgroundColor: c.cssVar }}
-                    data-occupied={isOccupied ? 'true' : 'false'}
-                    data-testid={`canvas-zone-color-${zone.id}-${c.id}`}
-                  >
-                    {isOccupied && (
-                      <span
-                        aria-hidden="true"
-                        className="h-[1.5px] w-3.5 -rotate-45 rounded-full bg-[var(--text-primary)]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+              {!unsorted &&
+                ZONE_COLOR_PALETTE.map((c) => {
+                  const isCurrent = normalizedTone === c.id;
+                  const owner = occupiedColorOwners.get(c.id);
+                  const isOccupied = Boolean(owner);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      disabled={isOccupied}
+                      aria-label={
+                        isOccupied
+                          ? `${c.label}（已被「${owner!.title}」占用）`
+                          : `设为${c.label}`
+                      }
+                      title={
+                        isOccupied
+                          ? `${c.label} · 已被「${owner!.title}」占用`
+                          : isCurrent
+                            ? `当前颜色：${c.label}`
+                            : `切换为「${c.label}」`
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isOccupied || isCurrent) return;
+                        onChangeTone(zone.id, c.id);
+                      }}
+                      className={`relative flex h-4 w-4 items-center justify-center rounded-full border transition-transform ${
+                        isOccupied
+                          ? 'cursor-not-allowed border-transparent opacity-25'
+                          : isCurrent
+                            ? 'scale-115 border-[var(--text-primary)] ring-2 ring-[var(--bg-card)]'
+                            : 'cursor-pointer border-transparent opacity-90 hover:scale-120'
+                      }`}
+                      style={{ backgroundColor: c.cssVar }}
+                      data-occupied={isOccupied ? 'true' : 'false'}
+                      data-testid={`canvas-zone-color-${zone.id}-${c.id}`}
+                    >
+                      {isOccupied && (
+                        <span
+                          aria-hidden="true"
+                          className="h-[1.5px] w-3.5 -rotate-45 rounded-full bg-[var(--text-primary)]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
               <button
                 type="button"
-                title="删除分区框（保留内部卡片）"
+                title={unsorted ? '移除 Unsorted 收集框（保留内部卡片）' : '删除分区框（保留内部卡片）'}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete(zone.id);
                 }}
-                className="ml-1 flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
+                className={`${unsorted ? '' : 'ml-1 '}flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]`}
                 data-testid={`canvas-zone-delete-${zone.id}`}
               >
                 <Trash2 className="h-3 w-3" />

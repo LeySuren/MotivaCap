@@ -33,6 +33,14 @@ export const ZONE_COLOR_PALETTE: readonly ZoneColorDef[] = [
 ] as const;
 
 export const MAX_CANVAS_ZONES = ZONE_COLOR_PALETTE.length;
+export const UNSORTED_ZONE_TONE = 'unsorted' as const;
+export const UNSORTED_ZONE_TITLE = 'Unsorted';
+
+export function isUnsortedZone(
+  zone: Pick<CanvasZone, 'tone'> | undefined | null
+): boolean {
+  return zone?.tone === UNSORTED_ZONE_TONE;
+}
 
 const VALID_ZONE_COLOR_SET = new Set<string>(ZONE_COLOR_PALETTE.map((c) => c.id));
 
@@ -85,11 +93,27 @@ export function getZoneColorDef(tone: CanvasZoneTone | undefined | null): ZoneCo
 }
 
 export function getZoneCssVar(tone: CanvasZoneTone | undefined | null): string {
+  if (tone === UNSORTED_ZONE_TONE) {
+    return 'var(--text-muted)';
+  }
   return getZoneColorDef(tone).cssVar;
 }
 
 /**
+ * Returns the card accent color (`var(--zone-*)`) for colored thinking zones,
+ * or `null` for unzoned cards AND cards inside the neutral `Unsorted` inbox zone
+ * (so Single-Card / Masonry / Sidebar cards keep the default theme accent).
+ */
+export function getCardAccentColorCss(
+  zone: Pick<CanvasZone, 'tone'> | undefined | null
+): string | null {
+  if (!zone || isUnsortedZone(zone)) return null;
+  return getZoneCssVar(zone.tone);
+}
+
+/**
  * Maps each currently occupied ZoneColorId -> the active CanvasZone owning it.
+ * Neutral `Unsorted` inbox zones never consume any of the 8 unique category colors.
  * Pass `excludeZoneId` when inspecting available colors for a specific zone's picker.
  */
 export function getUsedZoneColorMap(
@@ -100,6 +124,7 @@ export function getUsedZoneColorMap(
   for (let i = 0; i < zones.length; i += 1) {
     const z = zones[i];
     if (z.deletedAt !== null) continue;
+    if (isUnsortedZone(z)) continue;
     if (excludeZoneId && z.id === excludeZoneId) continue;
     const colorId = normalizeZoneTone(z.tone);
     if (!used.has(colorId)) {
@@ -139,9 +164,13 @@ export function normalizeAndDedupeZones(
     .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const used = new Set<ZoneColorId>();
-  const assignedById = new Map<string, ZoneColorId>();
+  const assignedById = new Map<string, CanvasZoneTone>();
   for (let i = 0; i < activeOrdered.length; i += 1) {
     const z = activeOrdered[i];
+    if (isUnsortedZone(z)) {
+      assignedById.set(z.id, UNSORTED_ZONE_TONE);
+      continue;
+    }
     const resolved = normalizeZoneTone(z.tone, used);
     used.add(resolved);
     assignedById.set(z.id, resolved);
@@ -149,6 +178,7 @@ export function normalizeAndDedupeZones(
 
   let changed = false;
   const nextZones = zones.map((z) => {
+    if (isUnsortedZone(z)) return z;
     const targetTone =
       z.deletedAt === null ? (assignedById.get(z.id) ?? normalizeZoneTone(z.tone)) : normalizeZoneTone(z.tone);
     if (z.tone === targetTone) return z;
@@ -239,5 +269,5 @@ export function getCardZoneColorCss(
   cardId: string
 ): string | null {
   const zone = getCardZoneMap(canvasPositions, canvasZones).get(cardId);
-  return zone ? getZoneCssVar(zone.tone) : null;
+  return getCardAccentColorCss(zone);
 }

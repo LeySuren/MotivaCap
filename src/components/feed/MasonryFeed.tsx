@@ -10,7 +10,7 @@ import type { Card } from '@/types';
 import { scopeToDeckKey } from '@/types';
 import { useRollStore } from '@/store/useRollStore';
 import { getCardSummary, getScopedCards } from '@/core/treeRules';
-import { getCardZoneMap, getZoneCssVar } from '@/core/zoneColors';
+import { getCardAccentColorCss, getCardZoneMap } from '@/core/zoneColors';
 import { preloadCardEditor } from '@/core/preloaders';
 
 const PULL_THRESHOLD_PX = 54;
@@ -622,7 +622,7 @@ const MasonryFeedInner: React.FC = () => {
                     key={card.id}
                     card={card}
                     aspectClass={variant.aspectClass}
-                    accentColor={zone ? getZoneCssVar(zone.tone) : null}
+                    accentColor={getCardAccentColorCss(zone)}
                     onOpenReader={handleOpenReader}
                   />
                 );

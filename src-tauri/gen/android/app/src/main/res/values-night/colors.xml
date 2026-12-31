@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Flomo-style Quick Capture Widget (Night / Charcoal) -->
+    <color name="mc_widget_bg">#FF1E1E1D</color>
+    <color name="mc_widget_border">#29FFFFFF</color>
+    <color name="mc_widget_text_primary">#FFECEBE4</color>
+    <color name="mc_widget_text_muted">#FF9A978E</color>
+    <color name="mc_widget_accent">#FFD97757</color>
+    <color name="mc_widget_accent_fg">#FFFFFFFF</color>
+</resources>

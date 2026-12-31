@@ -13,6 +13,7 @@ import type {
   GraphState,
   MediaAsset,
   PlayMode,
+  QuickCapturePayload,
   RollGroup,
   SyncStatus,
   SyncSummary,
@@ -49,10 +50,13 @@ import {
 import {
   getUsedZoneColorMap,
   getZoneColorDef,
+  isUnsortedZone,
   MAX_CANVAS_ZONES,
   normalizeAndDedupeZones,
   normalizeZoneTone,
   pickFirstAvailableZoneColor,
+  UNSORTED_ZONE_TITLE,
+  UNSORTED_ZONE_TONE,
 } from '@/core/zoneColors';
 import type { ParsedMarkdownDraft } from '@/core/markdownImport';
 import type { ImportResult } from '@/core/backupZip';
@@ -202,6 +206,10 @@ interface RollStore {
 
   // Card CRUD
   saveCard: (draft: CardDraft) => Promise<Card>;
+  quickCaptureCards: (
+    items: QuickCapturePayload[],
+    opts?: { silent?: boolean }
+  ) => Promise<Card[]>;
   toggleTaskInCard: (cardId: string, taskIndex: number) => Promise<void>;
   softDeleteCard: (cardId: string) => Promise<void>;
   batchSoftDeleteCards: (cardIds: string[]) => Promise<number>;
@@ -1559,6 +1567,163 @@ export const useRollStore = create<RollStore>((set, get) => ({
     return savedCard;
   },
 
+  async quickCaptureCards(items, opts) {
+    const cleaned = items.filter(
+      (item) =>
+        item.title.trim().length > 0 ||
+        (item.contentMd ?? '').trim().length > 0 ||
+        Boolean(item.imageDataUrl)
+    );
+    if (cleaned.length === 0) return [];
+
+    const createdCards: Card[] = [];
+    const baseNow = Date.now();
+    const initialActive = getActiveCards(get().cards);
+    let nextSortOrder = initialActive.reduce((max, c) => Math.max(max, c.sortOrder), -1) + 1;
+
+    for (let i = 0; i < cleaned.length; i += 1) {
+      const item = cleaned[i];
+      const ts = item.createdAt && item.createdAt > 0 ? item.createdAt : baseNow + i;
+      let contentMd = (item.contentMd ?? '').trim();
+      let coverAssetId: string | null = null;
+
+      if (item.imageDataUrl && item.imageDataUrl.startsWith('data:')) {
+        try {
+          const commaIdx = item.imageDataUrl.indexOf(',');
+          if (commaIdx > 0) {
+            const header = item.imageDataUrl.slice(5, commaIdx);
+            const mime = header.split(';')[0] || 'image/png';
+            const b64 = item.imageDataUrl.slice(commaIdx + 1);
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let b = 0; b < bin.length; b += 1) {
+              bytes[b] = bin.charCodeAt(b);
+            }
+            const blob = new Blob([bytes], { type: mime });
+            const { asset } = await get().uploadImage(blob);
+            coverAssetId = asset.id;
+            const imgMd = `![速记图片](rollidea://asset/${asset.id})`;
+            contentMd = contentMd ? `${imgMd}\n\n${contentMd}` : imgMd;
+          }
+        } catch {
+          // Proceed saving text card even if clipboard image decode fails
+        }
+      }
+
+      const fallbackTitle = contentMd
+        .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+        .split('\n')
+        .map((l) => l.trim())
+        .find(Boolean)
+        ?.slice(0, 60);
+      const title = item.title.trim() || fallbackTitle || '快速灵感';
+
+      createdCards.push({
+        id: ulid(),
+        parentId: null,
+        title,
+        contentMd,
+        coverAssetId,
+        tags: [],
+        sortOrder: nextSortOrder,
+        createdAt: ts,
+        updatedAt: Math.max(baseNow, ts),
+        deletedAt: null,
+      });
+      nextSortOrder += 1;
+    }
+
+    const { cards, links, canvasPositions, canvasZones, playStates, settings } = get();
+    const prevActiveCards = getActiveCards(cards);
+    const nextCards = [...cards, ...createdCards];
+    const nextActiveCards = [...prevActiveCards, ...createdCards];
+    const now = Date.now();
+
+    // Ensure all pre-existing active cards have concrete canvas positions first (without pre-placing new captures)
+    const { positionByCardId: existingPosMap } = resolveAllCanvasPositions(
+      prevActiveCards,
+      links,
+      canvasPositions,
+      now
+    );
+    const existingPositions = Array.from(existingPosMap.values());
+
+    const existingUnsorted = canvasZones.find(
+      (z) => z.deletedAt === null && isUnsortedZone(z)
+    );
+
+    const planned = planAssignCardsToZone({
+      activeCards: nextActiveCards,
+      canvasPositions: existingPositions,
+      canvasZones,
+      cardIds: createdCards.map((c) => c.id),
+      targetZoneId: existingUnsorted ? existingUnsorted.id : null,
+      createZoneSpec: existingUnsorted
+        ? null
+        : {
+            id: ulid(),
+            title: UNSORTED_ZONE_TITLE,
+            tone: UNSORTED_ZONE_TONE,
+          },
+      now,
+    });
+
+    const activeGroup = getActiveRollGroup(settings.rollGroups, settings.activeRollGroupId);
+    const nextPlayStates = { ...playStates };
+    const scopesToSync: DeckScope[] = [{ type: 'root' }, { type: 'all' }];
+    const savedKeys = new Set<string>();
+    for (const s of scopesToSync) {
+      const key = scopeToDeckKey(s, s.type === 'root' ? activeGroup?.id : null);
+      if (savedKeys.has(key)) continue;
+      savedKeys.add(key);
+      nextPlayStates[key] = getOrSyncDeckState(
+        nextPlayStates,
+        nextCards,
+        s,
+        undefined,
+        activeGroup
+      );
+    }
+
+    set({
+      cards: nextCards,
+      canvasPositions: planned.nextPositions,
+      canvasZones: planned.nextZones,
+      playStates: nextPlayStates,
+    });
+
+    try {
+      await persistCardsBatch(getStorage(), createdCards);
+      await persistGraphState(getStorage(), {
+        links,
+        canvasPositions: planned.nextPositions,
+        canvasZones: planned.nextZones,
+      });
+      await Promise.all(
+        Array.from(savedKeys).map((key) => savePlayStateImmediate(nextPlayStates[key]))
+      );
+    } catch (err) {
+      set({ cards, canvasPositions, canvasZones, playStates });
+      if (!opts?.silent) {
+        get().notify('速记保存失败，已回滚', 'error');
+      }
+      throw err;
+    }
+
+    if (!opts?.silent) {
+      get().notify(
+        createdCards.length > 1
+          ? `已收录 ${createdCards.length} 条速记到 Unsorted`
+          : `已收录「${createdCards[0].title}」到 Unsorted`,
+        'success'
+      );
+    }
+    if (isWebDavConfigured(get().settings.webdav)) {
+      scheduleDebouncedAutoSync(() => void get().syncNow({ silent: true }));
+    }
+    return createdCards;
+  },
+
   async toggleTaskInCard(cardId, taskIndex) {
     const prevCard = get().cards.find((c) => c.id === cardId);
     if (!prevCard) return;
@@ -2223,6 +2388,9 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
     let resolvedTone = target.tone;
     if (patch.tone !== undefined) {
+      if (isUnsortedZone(target)) {
+        return;
+      }
       const normalized = normalizeZoneTone(patch.tone);
       const otherUsed = getUsedZoneColorMap(canvasZones, zoneId);
       const owner = otherUsed.get(normalized);
@@ -2304,18 +2472,23 @@ export const useRollStore = create<RollStore>((set, get) => ({
     const target = canvasZones.find((z) => z.id === zoneId);
     if (!target) return;
 
-    const otherUsed = getUsedZoneColorMap(canvasZones, zoneId);
-    const desired = normalizeZoneTone(target.tone);
-    const restoredTone = !otherUsed.has(desired)
-      ? desired
-      : pickFirstAvailableZoneColor(canvasZones, zoneId);
-
-    if (!restoredTone) {
-      get().notify(
-        `已达到 ${MAX_CANVAS_ZONES} 个思考分区上限，无法撤销恢复该分区`,
-        'info'
-      );
-      return;
+    let restoredTone: CanvasZoneTone;
+    if (isUnsortedZone(target)) {
+      restoredTone = UNSORTED_ZONE_TONE;
+    } else {
+      const otherUsed = getUsedZoneColorMap(canvasZones, zoneId);
+      const desired = normalizeZoneTone(target.tone);
+      const picked = !otherUsed.has(desired)
+        ? desired
+        : pickFirstAvailableZoneColor(canvasZones, zoneId);
+      if (!picked) {
+        get().notify(
+          `已达到 ${MAX_CANVAS_ZONES} 个思考分区上限，无法撤销恢复该分区`,
+          'info'
+        );
+        return;
+      }
+      restoredTone = picked;
     }
 
     const now = Date.now();

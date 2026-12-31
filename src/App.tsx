@@ -5,7 +5,19 @@ import { scopeToDeckKey } from '@/types';
 import { flushPendingPlaySaves, useRollStore } from '@/store/useRollStore';
 import { getActiveRollGroup, getScopedCards } from '@/core/treeRules';
 import { applyThemeToDocument } from '@/core/themes';
-import { getDefaultHomeScope, isAndroidApp, setAndroidKeepScreenOn } from '@/core/androidBridge';
+import {
+  drainAndroidQuickCaptureInbox,
+  getDefaultHomeScope,
+  isAndroidApp,
+  setAndroidKeepScreenOn,
+} from '@/core/androidBridge';
+import {
+  DEFAULT_QUICK_CAPTURE_SHORTCUT,
+  EVENT_QUICK_CAPTURE_SUBMIT,
+  syncDesktopCloseToTray,
+  syncDesktopQuickCaptureShortcut,
+} from '@/core/desktopQuickCapture';
+import type { QuickCapturePayload } from '@/types';
 import { isWebDavConfigured } from '@/core/webdavConfig';
 import { loadCardEditorModal, loadThinkingCanvas } from '@/core/preloaders';
 import { OutlineSidebar } from '@/components/outline/OutlineSidebar';
@@ -170,6 +182,8 @@ export const App: React.FC = () => {
   const scope = useRollStore((s) => s.scope);
   const themePalette = useRollStore((s) => s.settings.themePalette);
   const themeMode = useRollStore((s) => s.settings.themeMode);
+  const quickCaptureShortcut = useRollStore((s) => s.settings.quickCaptureShortcut);
+  const closeToTray = useRollStore((s) => s.settings.closeToTray);
   const autoRollEnabled = useRollStore((s) => s.settings.autoRollEnabled);
   const canvasTourPlaying = useRollStore((s) => s.canvasTourPlaying);
   const keepScreenOnDuringAutoRoll = useRollStore((s) => s.settings.keepScreenOnDuringAutoRoll);
@@ -235,6 +249,72 @@ export const App: React.FC = () => {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, [themePalette, themeMode]);
+
+  // Desktop Tauri: sync user's Quick Capture global shortcut & close-to-tray preference with Rust
+  useEffect(() => {
+    if (!initialized || !isDesktopTauri()) return;
+    const shortcut = quickCaptureShortcut || DEFAULT_QUICK_CAPTURE_SHORTCUT;
+    void syncDesktopQuickCaptureShortcut(shortcut).catch(() => {});
+  }, [initialized, quickCaptureShortcut]);
+
+  useEffect(() => {
+    if (!initialized || !isDesktopTauri()) return;
+    void syncDesktopCloseToTray(closeToTray ?? true).catch(() => {});
+  }, [initialized, closeToTray]);
+
+  // Desktop Tauri: listen for submissions emitted by the borderless Quick Capture window
+  useEffect(() => {
+    if (!initialized || !isDesktopTauri()) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<QuickCapturePayload>(EVENT_QUICK_CAPTURE_SUBMIT, (event) => {
+          const payload = event.payload;
+          if (!payload) return;
+          void useRollStore.getState().quickCaptureCards([payload]);
+        })
+      )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [initialized]);
+
+  // Android native: drain any cards captured offline via Control Center Tile or Home Widget
+  useEffect(() => {
+    if (!initialized || !isAndroidApp()) return;
+    const drainNow = () => {
+      const items = drainAndroidQuickCaptureInbox();
+      if (items.length > 0) {
+        void useRollStore.getState().quickCaptureCards(items);
+      }
+    };
+    drainNow();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        drainNow();
+      }
+    };
+    const onNativePing = () => drainNow();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', drainNow);
+    window.addEventListener('motivacap:android-inbox-updated', onNativePing);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', drainNow);
+      window.removeEventListener('motivacap:android-inbox-updated', onNativePing);
+    };
+  }, [initialized]);
 
   // Auto-pull WebDAV sync when app returns to foreground (throttled >= 15s)
   useEffect(() => {

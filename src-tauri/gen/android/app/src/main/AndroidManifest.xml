@@ -26,6 +26,44 @@
             </intent-filter>
         </activity>
 
+        <!-- Zero-WebView translucent native Quick Capture overlay (Tile & Widget target) -->
+        <activity
+            android:name=".QuickCaptureActivity"
+            android:theme="@style/Theme.MotivaCap.QuickCapture"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
+        <!-- Right-Top Control Center Quick Settings Tile (OriginOS 6 / Android 14–16) -->
+        <service
+            android:name=".QuickCaptureTileService"
+            android:icon="@drawable/ic_qs_quick_capture"
+            android:label="@string/qs_tile_quick_capture"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Flomo-style Home Screen Quick Capture Widget -->
+        <receiver
+            android:name=".QuickCaptureWidgetProvider"
+            android:label="@string/widget_quick_capture_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_capture_widget_info" />
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

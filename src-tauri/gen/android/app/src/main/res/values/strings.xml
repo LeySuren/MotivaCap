@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">"MotivaCap"</string>
     <string name="main_activity_title">"MotivaCap"</string>
+    <string name="qs_tile_quick_capture">"MotivaCap 速记"</string>
+    <string name="widget_quick_capture_label">"MotivaCap 速记"</string>
+    <string name="widget_quick_capture_hint">"记一条灵感…"</string>
+    <string name="widget_quick_capture_sub">"Unsorted · 点击秒记"</string>
 </resources>

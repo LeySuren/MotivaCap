@@ -24,7 +24,7 @@ import {
   getLinkedNeighbors,
   type ResolvedLinkNeighbor,
 } from '@/core/treeRules';
-import { getCardZoneMap, getZoneCssVar } from '@/core/zoneColors';
+import { getCardAccentColorCss, getCardZoneMap } from '@/core/zoneColors';
 import { useSubCardContextMenu } from '@/components/common/useSubCardContextMenu';
 
 const EMPTY_NEIGHBORS: ResolvedLinkNeighbor[] = [];
@@ -86,7 +86,7 @@ const FeedCardInner: React.FC<FeedCardProps> = ({
   );
   const cardZoneMap = useRollStore((s) => getCardZoneMap(s.canvasPositions, s.canvasZones));
   const ownZone = cardZoneMap.get(card.id);
-  const titleBarColor = ownZone ? getZoneCssVar(ownZone.tone) : 'var(--accent)';
+  const titleBarColor = getCardAccentColorCss(ownZone) ?? 'var(--accent)';
 
   const excerptRef = useRef<HTMLDivElement | null>(null);
   const excerptContentRef = useRef<HTMLDivElement | null>(null);
@@ -330,7 +330,7 @@ const FeedCardInner: React.FC<FeedCardProps> = ({
             {visibleLinkedCards.map((peer) => {
               const isMenuActive = menuTarget?.card.id === peer.id;
               const peerZone = cardZoneMap.get(peer.id);
-              const peerDotColor = peerZone ? getZoneCssVar(peerZone.tone) : 'var(--accent)';
+              const peerDotColor = getCardAccentColorCss(peerZone) ?? 'var(--accent)';
               return (
                 <button
                   key={peer.id}

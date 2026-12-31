@@ -1,7 +1,13 @@
 package com.rollidea.cards
 
+import android.app.StatusBarManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +21,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : TauriActivity() {
   private var rootContentView: View? = null
+  private var attachedWebView: WebView? = null
 
   private fun isSystemDarkMode(): Boolean {
     val mask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -61,10 +68,26 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(rootView)
+
+    QuickCaptureInbox.setOnInboxUpdatedListener {
+      runOnUiThread {
+        attachedWebView?.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('motivacap:android-inbox-updated'));",
+          null
+        )
+      }
+    }
+  }
+
+  override fun onDestroy() {
+    QuickCaptureInbox.setOnInboxUpdatedListener(null)
+    attachedWebView = null
+    super.onDestroy()
   }
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    attachedWebView = webView
     webView.addJavascriptInterface(
       object {
         @JavascriptInterface
@@ -87,6 +110,58 @@ class MainActivity : TauriActivity() {
             } else {
               window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+          }
+        }
+
+        @JavascriptInterface
+        fun drainQuickCaptureInbox(): String {
+          return QuickCaptureInbox.drainAsJson(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun requestAddQuickSettingsTile(): Boolean {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+          return try {
+            val sbm = getSystemService(StatusBarManager::class.java) ?: return false
+            val component = ComponentName(applicationContext, QuickCaptureTileService::class.java)
+            val icon = Icon.createWithResource(applicationContext, R.drawable.ic_qs_quick_capture)
+            sbm.requestAddTileService(
+              component,
+              getString(R.string.qs_tile_quick_capture),
+              icon,
+              mainExecutor
+            ) { _ -> }
+            true
+          } catch (_: Exception) {
+            false
+          }
+        }
+
+        @JavascriptInterface
+        fun requestPinQuickCaptureWidget(): Boolean {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+          return try {
+            val awm = AppWidgetManager.getInstance(applicationContext)
+            if (!awm.isRequestPinAppWidgetSupported) return false
+            val provider = ComponentName(applicationContext, QuickCaptureWidgetProvider::class.java)
+            awm.requestPinAppWidget(provider, null, null)
+          } catch (_: Exception) {
+            false
+          }
+        }
+
+        @JavascriptInterface
+        fun openQuickCaptureDialog(): Boolean {
+          return try {
+            runOnUiThread {
+              val intent = Intent(this@MainActivity, QuickCaptureActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+              }
+              startActivity(intent)
+            }
+            true
+          } catch (_: Exception) {
+            false
           }
         }
       },

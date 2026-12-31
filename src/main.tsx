@@ -1,7 +1,17 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './styles/globals.css';
+
+const QuickCaptureWindow = lazy(() =>
+  import('./components/quick/QuickCaptureWindow').then((m) => ({
+    default: m.QuickCaptureWindow,
+  }))
+);
+
+const isQuickCaptureMode =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('mode') === 'quick-capture';
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -75,7 +85,13 @@ class AppErrorBoundary extends React.Component<
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <AppErrorBoundary>
-      <App />
+      {isQuickCaptureMode ? (
+        <Suspense fallback={null}>
+          <QuickCaptureWindow />
+        </Suspense>
+      ) : (
+        <App />
+      )}
     </AppErrorBoundary>
   </React.StrictMode>
 );

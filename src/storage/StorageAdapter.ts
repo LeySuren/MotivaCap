@@ -61,4 +61,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   rollGroups: [],
   activeRollGroupId: null,
   excludedTopicIds: [],
+  quickCaptureShortcut: 'Alt+Shift+Space',
+  closeToTray: true,
 };
