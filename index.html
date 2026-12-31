@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="claude-code" data-mode="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#F5F4EE" />
+    <link rel="icon" type="image/svg+xml" href="/logo-light.svg" />
+    <script>
+      (function () {
+        try {
+          var palettes = {
+            'claude-code': ['#F5F4EE', '#191918'],
+            'sepia-cafe': ['#EFE6D5', '#1A1512'],
+            'notion-minimal': ['#F7F7F5', '#191919'],
+            'linear-mono': ['#F6F6F7', '#08090A'],
+            'eink-paper': ['#EAE9E4', '#121211']
+          };
+          var raw = localStorage.getItem('motivacap.theme.v1');
+          var saved = raw ? JSON.parse(raw) : null;
+          var p = saved && palettes[saved.palette] ? saved.palette : 'claude-code';
+          var m =
+            saved && (saved.mode === 'light' || saved.mode === 'dark' || saved.mode === 'system')
+              ? saved.mode
+              : 'system';
+          var dark =
+            m === 'dark' ||
+            (m === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var resolved = dark ? 'dark' : 'light';
+          var bg = palettes[p][dark ? 1 : 0];
+          var root = document.documentElement;
+          root.setAttribute('data-theme', p);
+          root.setAttribute('data-mode', resolved);
+          root.classList.toggle('dark', dark);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bg);
+          var icon = document.querySelector('link[rel="icon"]');
+          if (icon) icon.setAttribute('href', dark ? '/logo-dark.svg' : '/logo-light.svg');
+          if (window.RollideaAndroid && window.RollideaAndroid.setSystemBars) {
+            window.RollideaAndroid.setSystemBars(bg, !dark);
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <title>MotivaCap — 循环灵感卡组</title>
+  </head>
+  <body class="antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

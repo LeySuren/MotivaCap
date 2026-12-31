@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171C2B"/>
+      <stop offset="100%" stop-color="#0B0D12"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+    <linearGradient id="cardBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#27314A"/>
+      <stop offset="100%" stop-color="#1A2033"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <!-- Back stacked card -->
+  <rect x="272" y="180" width="480" height="580" rx="68" fill="url(#cardBack)" opacity="0.7" transform="rotate(-7 512 470)"/>
+  <!-- Front glowing card -->
+  <rect x="272" y="220" width="480" height="580" rx="68" fill="#131722" stroke="url(#amber)" stroke-width="24"/>
+  <!-- Spark / Rolling arrow emblem -->
+  <circle cx="512" cy="460" r="118" fill="none" stroke="url(#amber)" stroke-width="32" stroke-dasharray="560 180" stroke-linecap="round"/>
+  <path d="M512 368 L536 436 L604 460 L536 484 L512 552 L488 484 L420 460 L488 436 Z" fill="url(#amber)"/>
+  <!-- Bottom two-layer bar hint -->
+  <rect x="352" y="648" width="320" height="56" rx="28" fill="url(#amber)" opacity="0.22"/>
+  <rect x="380" y="668" width="180" height="16" rx="8" fill="#FBBF24"/>
+  <circle cx="624" cy="676" r="14" fill="#FBBF24"/>
+</svg>

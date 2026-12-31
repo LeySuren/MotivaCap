@@ -1,0 +1,54 @@
+# Dependencies & Package Manager
+node_modules/
+.pnpm-store/
+
+# Build Outputs
+dist/
+dist-ssr/
+*.local
+tsconfig.tsbuildinfo
+*.log
+
+# Environment & Signing Secrets
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+key.properties
+keystore.properties
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Tauri & Rust Build Artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Android Build & Generated Artifacts
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/.kotlin/
+src-tauri/gen/android/.tauri/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/buildSrc/.gradle/
+src-tauri/gen/android/buildSrc/.kotlin/
+src-tauri/gen/android/buildSrc/build/
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/app/src/main/assets/
+
+# Packaged Installers (published via GitHub Releases instead of Git tree)
+*.apk
+*.apk.idsig
+*.aab
+*.dmg
+*.exe
+*.msi
+*.AppImage
+*.deb
+*.app/
