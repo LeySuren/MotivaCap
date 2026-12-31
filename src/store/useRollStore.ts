@@ -17,6 +17,7 @@ import type {
   SyncStatus,
   SyncSummary,
   WebDavConfig,
+  ZoneColorId,
 } from '@/types';
 import { scopeToDeckKey } from '@/types';
 import {
@@ -38,9 +39,16 @@ import {
   removeWikiLinkFromMarkdown,
   resolveWikiLinkCard,
 } from '@/core/treeRules';
-import { computeAutoClusterLayout } from '@/core/canvasLayout';
+import {
+  computeAutoClusterLayout,
+  planAssignCardsToZone,
+  planAutoFitZonesAfterCardRemoval,
+  planCanvasCardMoveWithAutoFit,
+  resolveAllCanvasPositions,
+} from '@/core/canvasLayout';
 import {
   getUsedZoneColorMap,
+  getZoneColorDef,
   MAX_CANVAS_ZONES,
   normalizeAndDedupeZones,
   normalizeZoneTone,
@@ -124,6 +132,8 @@ interface RollStore {
   roamingCardId: string | null;
   /** One-shot focus card ID when clicking "在画布中定位" */
   canvasFocusCardId: string | null;
+  /** One-shot focus zone ID when clicking "定位" in zone assignment toast */
+  canvasFocusZoneId: string | null;
   /** Spotlight filter on the global infinite Thinking Canvas */
   canvasFilter: CanvasFilter;
   /** Mobile/touch default-locked browse mode on Thinking Canvas (prevents accidental card drags) */
@@ -169,6 +179,8 @@ interface RollStore {
   clearLinkTrail: () => void;
   locateCardOnCanvas: (cardId: string) => void;
   clearCanvasFocus: () => void;
+  locateZoneOnCanvas: (zoneId: string) => void;
+  clearCanvasZoneFocus: () => void;
   setCanvasFilter: (filter: CanvasFilter) => void;
   toggleCanvasLocked: () => void;
   setCanvasTourPlaying: (playing: boolean) => void;
@@ -201,6 +213,18 @@ interface RollStore {
   disconnectCards: (cardAId: string, cardBId: string) => Promise<boolean>;
   toggleCardLink: (cardAId: string, cardBId: string) => Promise<boolean>;
   setCanvasPositions: (updates: { cardId: string; x: number; y: number }[]) => Promise<void>;
+  commitCanvasCardMove: (
+    movedCards: { cardId: string; x: number; y: number }[],
+    opts?: {
+      initialZoneIdByCardId?: ReadonlyMap<string, string | null>;
+      heightByCardId?: ReadonlyMap<string, number>;
+    }
+  ) => Promise<void>;
+  assignCardsToZoneColor: (
+    cardIds: string[],
+    colorId: ZoneColorId | null,
+    opts?: { heightByCardId?: ReadonlyMap<string, number> }
+  ) => Promise<CanvasZone | null>;
   autoArrangeCanvas: () => Promise<void>;
   createCanvasZone: (draft: {
     title?: string;
@@ -426,6 +450,17 @@ function mergeCanvasPositionUpdates(
   return Array.from(map.values());
 }
 
+function sanitizeCanvasFilter(
+  filter: CanvasFilter,
+  zones: readonly CanvasZone[]
+): CanvasFilter {
+  if (filter.type !== 'zone') return filter;
+  const targetId = filter.zoneId;
+  return zones.some((z) => z.id === targetId && z.deletedAt === null)
+    ? filter
+    : { type: 'none' };
+}
+
 export const useRollStore = create<RollStore>((set, get) => ({
   initialized: false,
   driverName: 'web-indexeddb',
@@ -443,6 +478,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
   linkTrail: [],
   roamingCardId: null,
   canvasFocusCardId: null,
+  canvasFocusZoneId: null,
   canvasFilter: { type: 'none' },
   canvasLocked:
     typeof window !== 'undefined' &&
@@ -630,6 +666,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
         linkTrail: [],
         roamingCardId: null,
         canvasFocusCardId: null,
+  canvasFocusZoneId: null,
         canvasFilter: { type: 'none' },
       });
 
@@ -990,6 +1027,23 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
   clearCanvasFocus() {
     set({ canvasFocusCardId: null });
+  },
+
+  locateZoneOnCanvas(zoneId) {
+    const zone = get().canvasZones.find((z) => z.id === zoneId && z.deletedAt === null);
+    if (!zone) return;
+    set({
+      scope: { type: 'canvas' },
+      canvasFocusZoneId: zoneId,
+      linkTrail: [],
+      roamingCardId: null,
+      readerCardId: null,
+      mobileOutlineOpen: false,
+    });
+  },
+
+  clearCanvasZoneFocus() {
+    set({ canvasFocusZoneId: null });
   },
 
   setCanvasFilter(filter) {
@@ -1382,12 +1436,24 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
     // Optional explicit initial canvas coordinate (e.g. double-clicking blank canvas space)
     let nextCanvasPositions = canvasPositions;
+    let nextCanvasZones = canvasZones;
     if (!existing && draft.initialCanvasPos) {
-      nextCanvasPositions = mergeCanvasPositionUpdates(
+      const moved = planCanvasCardMoveWithAutoFit({
+        activeCards: getActiveCards(nextCards),
         canvasPositions,
-        [{ cardId: savedCard.id, x: draft.initialCanvasPos.x, y: draft.initialCanvasPos.y }],
-        now
-      );
+        canvasZones,
+        movedCards: [
+          {
+            cardId: savedCard.id,
+            x: draft.initialCanvasPos.x,
+            y: draft.initialCanvasPos.y,
+          },
+        ],
+        initialZoneIdByCardId: new Map([[savedCard.id, null]]),
+        now,
+      });
+      nextCanvasPositions = moved.nextPositions;
+      nextCanvasZones = moved.nextZones;
       graphDirty = true;
     }
 
@@ -1428,6 +1494,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
       cards: nextCards,
       links: nextLinks,
       canvasPositions: nextCanvasPositions,
+      canvasZones: nextCanvasZones,
       settings: nextSettings,
       scope: targetScope,
       playStates: nextPlayStates,
@@ -1450,7 +1517,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
         await persistGraphState(getStorage(), {
           links: nextLinks,
           canvasPositions: nextCanvasPositions,
-          canvasZones,
+          canvasZones: nextCanvasZones,
         });
       }
       if (nextSettings !== currentSettings) {
@@ -1462,6 +1529,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
         cards,
         links,
         canvasPositions,
+        canvasZones,
         settings: currentSettings,
         scope,
         playStates,
@@ -1515,7 +1583,17 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async softDeleteCard(cardId) {
-    const { cards, scope, playStates, readerCardId, roamingCardId, linkTrail } = get();
+    const {
+      cards,
+      links,
+      canvasPositions,
+      canvasZones,
+      scope,
+      playStates,
+      readerCardId,
+      roamingCardId,
+      linkTrail,
+    } = get();
     const target = cards.find((c) => c.id === cardId);
     if (!target) return;
 
@@ -1536,11 +1614,22 @@ export const useRollStore = create<RollStore>((set, get) => ({
       ? { ...playStates, [deckState.deckKey]: deckState }
       : playStates;
 
+    const zoneFit = planAutoFitZonesAfterCardRemoval({
+      remainingActiveCards: getActiveCards(nextCards),
+      canvasPositions,
+      canvasZones,
+      removedCardIds: [cardId],
+      now,
+    });
+
     const cleanedTrail = linkTrail.filter((id) => id !== cardId);
     const nextRoaming = roamingCardId === cardId ? null : roamingCardId;
+    const nextCanvasFilter = sanitizeCanvasFilter(get().canvasFilter, zoneFit.nextZones);
 
     set({
       cards: nextCards,
+      canvasZones: zoneFit.nextZones,
+      canvasFilter: nextCanvasFilter,
       playStates: nextPlayStates,
       readerCardId: readerCardId === cardId ? null : readerCardId,
       linkTrail: nextRoaming ? cleanedTrail : [],
@@ -1552,6 +1641,13 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
     try {
       await getStorage().upsertCard({ ...target, deletedAt: now, updatedAt: now });
+      if (zoneFit.changed) {
+        await persistGraphState(getStorage(), {
+          links,
+          canvasPositions,
+          canvasZones: zoneFit.nextZones,
+        });
+      }
       get().notify(`已移入回收站「${target.title}」`, 'info', {
         label: '撤销',
         onClick: () => get().restoreCard(cardId),
@@ -1560,13 +1656,13 @@ export const useRollStore = create<RollStore>((set, get) => ({
         scheduleDebouncedAutoSync(() => void get().syncNow({ silent: true }));
       }
     } catch {
-      set({ cards, playStates, readerCardId, linkTrail, roamingCardId });
+      set({ cards, canvasZones, playStates, readerCardId, linkTrail, roamingCardId });
       get().notify('移入回收站失败，已恢复原状态', 'error');
     }
   },
 
   async batchSoftDeleteCards(cardIds) {
-    const { cards, scope, playStates, settings } = get();
+    const { cards, links, canvasPositions, canvasZones, scope, playStates, settings } = get();
     const activeById = getCardIndex(cards).activeById;
     const idsToDelete = new Set<string>();
     for (const id of cardIds) {
@@ -1579,10 +1675,25 @@ export const useRollStore = create<RollStore>((set, get) => ({
       idsToDelete.has(c.id) ? { ...c, deletedAt: now, updatedAt: now } : c
     );
 
+    const zoneFit = planAutoFitZonesAfterCardRemoval({
+      remainingActiveCards: getActiveCards(nextCards),
+      canvasPositions,
+      canvasZones,
+      removedCardIds: Array.from(idsToDelete),
+      now,
+    });
+
     await persistCardsBatch(
       getStorage(),
       nextCards.filter((c) => idsToDelete.has(c.id))
     );
+    if (zoneFit.changed) {
+      await persistGraphState(getStorage(), {
+        links,
+        canvasPositions,
+        canvasZones: zoneFit.nextZones,
+      });
+    }
 
     const activeGroup = getActiveRollGroup(settings.rollGroups, settings.activeRollGroupId);
     const scopesToSync: DeckScope[] = [{ type: 'root' }, { type: 'all' }];
@@ -1608,6 +1719,8 @@ export const useRollStore = create<RollStore>((set, get) => ({
 
     set((state) => ({
       cards: nextCards,
+      canvasZones: zoneFit.nextZones,
+      canvasFilter: sanitizeCanvasFilter(state.canvasFilter, zoneFit.nextZones),
       playStates: nextPlayStates,
       linkTrail: [],
       roamingCardId: null,
@@ -1623,7 +1736,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   async restoreCard(cardId) {
-    const { cards, scope, playStates } = get();
+    const { cards, links, canvasPositions, canvasZones, scope, playStates } = get();
     const target = cards.find((c) => c.id === cardId);
     if (!target) return;
 
@@ -1648,25 +1761,65 @@ export const useRollStore = create<RollStore>((set, get) => ({
       ? { ...playStates, [deckState.deckKey]: deckState }
       : playStates;
 
-    set({ cards: nextCards, playStates: nextPlayStates });
+    const savedPos = canvasPositions.find((p) => p.cardId === cardId);
+    let nextPositions = canvasPositions;
+    let nextZones = canvasZones;
+    let graphChanged = false;
+    if (savedPos && canvasZones.some((z) => z.deletedAt === null)) {
+      const refit = planCanvasCardMoveWithAutoFit({
+        activeCards: getActiveCards(nextCards),
+        canvasPositions,
+        canvasZones,
+        movedCards: [{ cardId, x: savedPos.x, y: savedPos.y }],
+        initialZoneIdByCardId: new Map([[cardId, null]]),
+        now,
+      });
+      if (refit.changedZoneIds.length > 0) {
+        nextPositions = refit.nextPositions;
+        nextZones = refit.nextZones;
+        graphChanged = true;
+      }
+    }
+
+    set({
+      cards: nextCards,
+      canvasPositions: nextPositions,
+      canvasZones: nextZones,
+      playStates: nextPlayStates,
+    });
     if (deckState) {
       scheduleSavePlayState(deckState);
     }
     try {
       await getStorage().upsertCard(restored);
+      if (graphChanged) {
+        await persistGraphState(getStorage(), {
+          links,
+          canvasPositions: nextPositions,
+          canvasZones: nextZones,
+        });
+      }
       get().notify('已从回收站恢复', 'success');
       if (isWebDavConfigured(get().settings.webdav)) {
         scheduleDebouncedAutoSync(() => void get().syncNow({ silent: true }));
       }
     } catch {
-      set({ cards, playStates });
+      set({ cards, canvasPositions, canvasZones, playStates });
       get().notify('恢复失败，请重试', 'error');
     }
   },
 
   async permanentlyDeleteCard(cardId) {
     const now = Date.now();
-    const { links, canvasPositions, canvasZones } = get();
+    const { cards, links, canvasPositions, canvasZones } = get();
+    const remainingActive = getActiveCards(cards).filter((c) => c.id !== cardId);
+    const zoneFit = planAutoFitZonesAfterCardRemoval({
+      remainingActiveCards: remainingActive,
+      canvasPositions,
+      canvasZones,
+      removedCardIds: [cardId],
+      now,
+    });
     const nextLinks = links.map((l) =>
       l.sourceId === cardId || l.targetId === cardId
         ? { ...l, deletedAt: l.deletedAt ?? now, updatedAt: now }
@@ -1678,13 +1831,15 @@ export const useRollStore = create<RollStore>((set, get) => ({
     await persistGraphState(getStorage(), {
       links: nextLinks,
       canvasPositions: nextPositions,
-      canvasZones,
+      canvasZones: zoneFit.nextZones,
     });
 
     set((state) => ({
       cards: state.cards.filter((c) => c.id !== cardId),
       links: nextLinks,
       canvasPositions: nextPositions,
+      canvasZones: zoneFit.nextZones,
+      canvasFilter: sanitizeCanvasFilter(state.canvasFilter, zoneFit.nextZones),
     }));
     await get().pruneOrphanAssets();
     get().notify('已永久删除', 'info');
@@ -1842,6 +1997,135 @@ export const useRollStore = create<RollStore>((set, get) => ({
       set({ canvasPositions });
       get().notify('保存画布坐标失败', 'error');
     }
+  },
+
+  async commitCanvasCardMove(movedCards, opts) {
+    if (movedCards.length === 0) return;
+    const { cards, links, canvasPositions, canvasZones, settings } = get();
+    const activeCards = getActiveCards(cards);
+    const now = Date.now();
+
+    const { positionByCardId } = resolveAllCanvasPositions(activeCards, links, canvasPositions, now);
+    const resolvedPositions = Array.from(positionByCardId.values());
+
+    const planned = planCanvasCardMoveWithAutoFit({
+      activeCards,
+      canvasPositions: resolvedPositions,
+      canvasZones,
+      movedCards,
+      initialZoneIdByCardId: opts?.initialZoneIdByCardId,
+      heightByCardId: opts?.heightByCardId,
+      now,
+    });
+
+    set({
+      canvasPositions: planned.nextPositions,
+      canvasZones: planned.nextZones,
+      canvasFilter: sanitizeCanvasFilter(get().canvasFilter, planned.nextZones),
+    });
+    try {
+      await persistGraphState(getStorage(), {
+        links,
+        canvasPositions: planned.nextPositions,
+        canvasZones: planned.nextZones,
+      });
+      if (isWebDavConfigured(settings.webdav)) {
+        scheduleDebouncedAutoSync(() => void get().syncNow({ silent: true }));
+      }
+    } catch {
+      set({ canvasPositions, canvasZones });
+      get().notify('保存画布位置失败，已恢复原状态', 'error');
+    }
+  },
+
+  async assignCardsToZoneColor(cardIds, colorId, opts) {
+    if (cardIds.length === 0) return null;
+    const { cards, links, canvasPositions, canvasZones, settings } = get();
+    const activeCards = getActiveCards(cards);
+    const activeSet = new Set(activeCards.map((c) => c.id));
+    const uniqueIds = Array.from(new Set(cardIds.filter((id) => activeSet.has(id))));
+    if (uniqueIds.length === 0) return null;
+
+    const now = Date.now();
+    const { positionByCardId } = resolveAllCanvasPositions(activeCards, links, canvasPositions, now);
+    const resolvedPositions = Array.from(positionByCardId.values());
+
+    let targetZoneId: string | null = null;
+    let createZoneSpec: { id: string; title: string; tone: CanvasZoneTone } | null = null;
+    let createdNew = false;
+
+    if (colorId !== null) {
+      const usedMap = getUsedZoneColorMap(canvasZones);
+      const existingZone = usedMap.get(colorId);
+      if (existingZone) {
+        targetZoneId = existingZone.id;
+      } else {
+        const colorDef = getZoneColorDef(colorId);
+        createZoneSpec = {
+          id: ulid(),
+          title: `${colorDef.label}分区`,
+          tone: colorId,
+        };
+        createdNew = true;
+      }
+    }
+
+    const planned = planAssignCardsToZone({
+      activeCards,
+      canvasPositions: resolvedPositions,
+      canvasZones,
+      cardIds: uniqueIds,
+      targetZoneId,
+      createZoneSpec,
+      heightByCardId: opts?.heightByCardId,
+      now,
+    });
+
+    if (!planned.changed) {
+      return planned.targetZone;
+    }
+
+    set({
+      canvasPositions: planned.nextPositions,
+      canvasZones: planned.nextZones,
+      canvasFilter: sanitizeCanvasFilter(get().canvasFilter, planned.nextZones),
+    });
+
+    try {
+      await persistGraphState(getStorage(), {
+        links,
+        canvasPositions: planned.nextPositions,
+        canvasZones: planned.nextZones,
+      });
+      if (isWebDavConfigured(settings.webdav)) {
+        scheduleDebouncedAutoSync(() => void get().syncNow({ silent: true }));
+      }
+    } catch {
+      set({ canvasPositions, canvasZones });
+      get().notify('更新大类归属失败，已恢复原状态', 'error');
+      return null;
+    }
+
+    const finalZone = planned.targetZone;
+    if (finalZone) {
+      const countText = uniqueIds.length > 1 ? ` ${uniqueIds.length} 张卡片` : '';
+      const msg = createdNew
+        ? `已新建「${finalZone.title}」并归入${countText}`
+        : uniqueIds.length > 1
+          ? `已将 ${uniqueIds.length} 张卡片归入「${finalZone.title}」`
+          : `已归入「${finalZone.title}」`;
+      get().notify(msg, 'success', {
+        label: '定位',
+        onClick: () => get().locateZoneOnCanvas(finalZone.id),
+      });
+    } else {
+      get().notify(
+        uniqueIds.length > 1 ? `已将 ${uniqueIds.length} 张卡片移出大类` : '已移出大类',
+        'info'
+      );
+    }
+
+    return finalZone;
   },
 
   async autoArrangeCanvas() {

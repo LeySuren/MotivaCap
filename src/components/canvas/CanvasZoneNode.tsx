@@ -13,6 +13,7 @@ interface CanvasZoneNodeProps {
   zone: CanvasZone;
   containedCount: number;
   selected: boolean;
+  isDropTarget?: boolean;
   autoEditTitle: boolean;
   dimmed: boolean;
   opacityOverride?: number;
@@ -37,6 +38,7 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
   zone,
   containedCount,
   selected,
+  isDropTarget = false,
   autoEditTitle,
   dimmed,
   opacityOverride,
@@ -100,21 +102,31 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
     <div
       ref={(el) => registerEl(zone.id, el)}
       style={{
-        backgroundColor: `color-mix(in srgb, ${toneVar} 16%, var(--bg-card))`,
-        borderColor: `color-mix(in srgb, ${toneVar} 74%, var(--border-subtle))`,
+        backgroundColor:
+          isDropTarget && !locked
+            ? `color-mix(in srgb, ${toneVar} 23%, var(--bg-card))`
+            : `color-mix(in srgb, ${toneVar} 16%, var(--bg-card))`,
+        borderColor:
+          isDropTarget && !locked
+            ? toneVar
+            : `color-mix(in srgb, ${toneVar} 74%, var(--border-subtle))`,
+        borderStyle: isDropTarget && !locked ? 'solid' : 'dashed',
         boxShadow:
-          selected && !locked
-            ? `0 0 0 2.5px color-mix(in srgb, ${toneVar} 65%, transparent), 0 12px 32px color-mix(in srgb, ${toneVar} 14%, transparent)`
-            : undefined,
+          isDropTarget && !locked
+            ? `0 0 0 3px color-mix(in srgb, ${toneVar} 72%, transparent), 0 14px 36px color-mix(in srgb, ${toneVar} 22%, transparent)`
+            : selected && !locked
+              ? `0 0 0 2.5px color-mix(in srgb, ${toneVar} 65%, transparent), 0 12px 32px color-mix(in srgb, ${toneVar} 14%, transparent)`
+              : undefined,
         left: `${zone.x}px`,
         top: `${zone.y}px`,
         width: `${zone.width}px`,
         height: `${zone.height}px`,
         opacity: opacityOverride ?? (dimmed ? 0.16 : 1),
       }}
-      className="group/zone absolute rounded-[22px] border-2 border-dashed transition-opacity duration-200 select-none"
+      className="group/zone absolute rounded-[22px] border-2 transition-[opacity,box-shadow,border-color,background-color] duration-200 select-none"
       data-canvas-zone-id={zone.id}
       data-zone-color={normalizedTone}
+      data-drop-target={isDropTarget && !locked ? 'true' : 'false'}
       data-testid={`canvas-zone-${zone.id}`}
     >
       {/* Zone Header Bar (drag here to carry zone + all cards spatially inside it) */}
@@ -216,72 +228,76 @@ const CanvasZoneNodeInner: React.FC<CanvasZoneNodeProps> = ({
           )}
         </div>
 
-        {/* Zone Quick Controls: 8-Hue Strictly Unique Picker + Delete */}
+        {/* Zone Quick Controls: floated above top-right so narrow 1-card zones never squeeze their title */}
         {!locked && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className={`flex shrink-0 items-center gap-1 transition-opacity ${
-              selected ? 'opacity-100' : 'opacity-0 group-hover/zone:opacity-100'
+            className={`absolute -top-9 right-0 z-30 pb-2 transition-opacity ${
+              selected
+                ? 'pointer-events-auto opacity-100'
+                : 'pointer-events-none opacity-0 group-hover/zone:pointer-events-auto group-hover/zone:opacity-100'
             }`}
           >
-            {ZONE_COLOR_PALETTE.map((c) => {
-              const isCurrent = normalizedTone === c.id;
-              const owner = occupiedColorOwners.get(c.id);
-              const isOccupied = Boolean(owner);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  disabled={isOccupied}
-                  aria-label={
-                    isOccupied
-                      ? `${c.label}（已被「${owner!.title}」占用）`
-                      : `设为${c.label}`
-                  }
-                  title={
-                    isOccupied
-                      ? `${c.label} · 已被「${owner!.title}」占用`
-                      : isCurrent
-                        ? `当前颜色：${c.label}`
-                        : `切换为「${c.label}」`
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (isOccupied || isCurrent) return;
-                    onChangeTone(zone.id, c.id);
-                  }}
-                  className={`relative flex h-4 w-4 items-center justify-center rounded-full border transition-transform ${
-                    isOccupied
-                      ? 'cursor-not-allowed border-transparent opacity-25'
-                      : isCurrent
-                        ? 'scale-115 border-[var(--text-primary)] ring-2 ring-[var(--bg-card)]'
-                        : 'cursor-pointer border-transparent opacity-90 hover:scale-120'
-                  }`}
-                  style={{ backgroundColor: c.cssVar }}
-                  data-occupied={isOccupied ? 'true' : 'false'}
-                  data-testid={`canvas-zone-color-${zone.id}-${c.id}`}
-                >
-                  {isOccupied && (
-                    <span
-                      aria-hidden="true"
-                      className="h-[1.5px] w-3.5 -rotate-45 rounded-full bg-[var(--text-primary)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              title="删除分区框（保留内部卡片）"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete(zone.id);
-              }}
-              className="ml-1 flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
-              data-testid={`canvas-zone-delete-${zone.id}`}
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 py-1 shadow-lg">
+              {ZONE_COLOR_PALETTE.map((c) => {
+                const isCurrent = normalizedTone === c.id;
+                const owner = occupiedColorOwners.get(c.id);
+                const isOccupied = Boolean(owner);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    disabled={isOccupied}
+                    aria-label={
+                      isOccupied
+                        ? `${c.label}（已被「${owner!.title}」占用）`
+                        : `设为${c.label}`
+                    }
+                    title={
+                      isOccupied
+                        ? `${c.label} · 已被「${owner!.title}」占用`
+                        : isCurrent
+                          ? `当前颜色：${c.label}`
+                          : `切换为「${c.label}」`
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isOccupied || isCurrent) return;
+                      onChangeTone(zone.id, c.id);
+                    }}
+                    className={`relative flex h-4 w-4 items-center justify-center rounded-full border transition-transform ${
+                      isOccupied
+                        ? 'cursor-not-allowed border-transparent opacity-25'
+                        : isCurrent
+                          ? 'scale-115 border-[var(--text-primary)] ring-2 ring-[var(--bg-card)]'
+                          : 'cursor-pointer border-transparent opacity-90 hover:scale-120'
+                    }`}
+                    style={{ backgroundColor: c.cssVar }}
+                    data-occupied={isOccupied ? 'true' : 'false'}
+                    data-testid={`canvas-zone-color-${zone.id}-${c.id}`}
+                  >
+                    {isOccupied && (
+                      <span
+                        aria-hidden="true"
+                        className="h-[1.5px] w-3.5 -rotate-45 rounded-full bg-[var(--text-primary)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                title="删除分区框（保留内部卡片）"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(zone.id);
+                }}
+                className="ml-1 flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger-text)]"
+                data-testid={`canvas-zone-delete-${zone.id}`}
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
           </div>
         )}
       </div>

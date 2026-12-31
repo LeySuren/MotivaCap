@@ -159,4 +159,89 @@ describe('zoneColors (8-hue unique thinking zones + spatial card color inheritan
     });
     expect(replacement?.tone).toBe(z0.tone);
   });
+
+  it('assigns single & multiple cards directly by zone color (existing, auto-create new, detach) with auto-fit & delete shrink', async () => {
+    const adapter = new WebStorageAdapter(`rollidea-zone-assign-${Date.now()}`);
+    await useRollStore.getState().init(adapter);
+
+    const state0 = useRollStore.getState();
+    const activeCards = state0.cards.filter((c) => c.deletedAt === null);
+    const activeZones = state0.canvasZones.filter((z) => z.deletedAt === null);
+    const blueZone = activeZones.find((z) => z.tone === 'blue')!;
+    const cardMap0 = getCardZoneMap(state0.canvasPositions, activeZones);
+
+    // Find an unzoned starter card (seedData has 2 unzoned cards)
+    const unzonedCards = activeCards.filter((c) => !cardMap0.has(c.id));
+    expect(unzonedCards.length).toBeGreaterThanOrEqual(2);
+
+    // 1. Assign 1 unzoned card to existing blue zone -> card moves inside blue & toast offers "定位"
+    const assignedZone = await useRollStore
+      .getState()
+      .assignCardsToZoneColor([unzonedCards[0].id], 'blue');
+    expect(assignedZone?.id).toBe(blueZone.id);
+    expect(useRollStore.getState().toast?.action?.label).toBe('定位');
+
+    const state1 = useRollStore.getState();
+    const map1 = getCardZoneMap(state1.canvasPositions, state1.canvasZones);
+    expect(map1.get(unzonedCards[0].id)?.id).toBe(blueZone.id);
+
+    // 2. Click "定位" action -> sets one-shot canvasFocusZoneId
+    useRollStore.getState().toast?.action?.onClick();
+    expect(useRollStore.getState().canvasFocusZoneId).toBe(blueZone.id);
+    useRollStore.getState().clearCanvasZoneFocus();
+    expect(useRollStore.getState().canvasFocusZoneId).toBeNull();
+
+    // 3. Assign another card to an UNOCCUPIED color ('purple') -> auto-creates purple zone wrapping it!
+    const createdPurple = await useRollStore
+      .getState()
+      .assignCardsToZoneColor([unzonedCards[1].id], 'purple');
+    expect(createdPurple).not.toBeNull();
+    expect(createdPurple?.tone).toBe('purple');
+    const state2 = useRollStore.getState();
+    const map2 = getCardZoneMap(state2.canvasPositions, state2.canvasZones);
+    expect(map2.get(unzonedCards[1].id)?.id).toBe(createdPurple!.id);
+
+    // 4. Detach the ONLY card in purple (assign color = null) -> auto-removes empty purple zone, frees color, and resets zone filter
+    useRollStore.getState().setCanvasFilter({ type: 'zone', zoneId: createdPurple!.id });
+    const posBeforeDetach = state2.canvasPositions.find((p) => p.cardId === unzonedCards[1].id)!;
+    await useRollStore.getState().assignCardsToZoneColor([unzonedCards[1].id], null);
+    const state3 = useRollStore.getState();
+    const map3 = getCardZoneMap(state3.canvasPositions, state3.canvasZones);
+    expect(map3.has(unzonedCards[1].id)).toBe(false);
+    // Empty purple zone was auto-removed and its color is free again
+    expect(
+      state3.canvasZones.find((z) => z.id === createdPurple!.id)?.deletedAt
+    ).not.toBeNull();
+    expect(getUsedZoneColorMap(state3.canvasZones).has('purple')).toBe(false);
+    expect(state3.canvasFilter).toEqual({ type: 'none' });
+    // Card stayed calmly in place since its sole zone disappeared underneath it
+    const posAfterDetach = state3.canvasPositions.find((p) => p.cardId === unzonedCards[1].id)!;
+    expect(posAfterDetach.x).toBe(posBeforeDetach.x);
+    expect(posAfterDetach.y).toBe(posBeforeDetach.y);
+
+    // 5. Batch-assign 2 cards to purple -> creates a fresh purple zone wrapping both cards cleanly
+    const freshPurple = await useRollStore
+      .getState()
+      .assignCardsToZoneColor([unzonedCards[0].id, unzonedCards[1].id], 'purple');
+    expect(freshPurple).not.toBeNull();
+    const state4 = useRollStore.getState();
+    const map4 = getCardZoneMap(state4.canvasPositions, state4.canvasZones);
+    expect(map4.get(unzonedCards[0].id)?.id).toBe(freshPurple!.id);
+    expect(map4.get(unzonedCards[1].id)?.id).toBe(freshPurple!.id);
+    const purpleAfterBatch = state4.canvasZones.find((z) => z.id === freshPurple!.id)!;
+
+    // 6. Soft-deleting one card inside purple automatically shrinks purple zone; deleting the last auto-removes it
+    await useRollStore.getState().softDeleteCard(unzonedCards[1].id);
+    const purpleAfterDeleteOne = useRollStore
+      .getState()
+      .canvasZones.find((z) => z.id === freshPurple!.id)!;
+    expect(purpleAfterDeleteOne.deletedAt).toBeNull();
+    expect(purpleAfterDeleteOne.width).toBeLessThan(purpleAfterBatch.width);
+
+    await useRollStore.getState().softDeleteCard(unzonedCards[0].id);
+    const purpleAfterDeleteAll = useRollStore
+      .getState()
+      .canvasZones.find((z) => z.id === freshPurple!.id)!;
+    expect(purpleAfterDeleteAll.deletedAt).not.toBeNull();
+  });
 });

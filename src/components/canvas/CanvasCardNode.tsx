@@ -1,9 +1,10 @@
 import React, { memo, useEffect, useMemo } from 'react';
-import { BookOpen, Edit3, Link2 } from 'lucide-react';
-import type { Card } from '@/types';
+import { BookOpen, Check, CircleOff, Edit3, Link2 } from 'lucide-react';
+import type { CanvasZone, Card, ZoneColorId } from '@/types';
 import { resolveAssetUrlSync, useRollStore } from '@/store/useRollStore';
 import { extractAssetIdsFromMarkdown, getCardSummary } from '@/core/treeRules';
 import { CANVAS_CARD_WIDTH, type AnchorSide } from '@/core/canvasLayout';
+import { ZONE_COLOR_PALETTE } from '@/core/zoneColors';
 
 const EMPTY_IDS: string[] = [];
 const HANDLE_SIDES: { side: AnchorSide; posClass: string }[] = [
@@ -19,6 +20,10 @@ interface CanvasCardNodeProps {
   y: number;
   linkCount: number;
   accentColor?: string | null;
+  zoneColorId?: ZoneColorId | null;
+  owningZoneTitle?: string | null;
+  usedZoneByColor: ReadonlyMap<ZoneColorId, CanvasZone>;
+  colorPickerOpen?: boolean;
   selected: boolean;
   multiSelected?: boolean;
   isLinkTarget: boolean;
@@ -33,6 +38,8 @@ interface CanvasCardNodeProps {
   onStartLinkDrag: (cardId: string, side: AnchorSide, e: React.PointerEvent<HTMLButtonElement>) => void;
   onOpenReader: (cardId: string) => void;
   onOpenEdit: (cardId: string) => void;
+  onToggleColorPicker: (cardId: string) => void;
+  onAssignZoneColor: (cardId: string, colorId: ZoneColorId | null) => void;
 }
 
 const CanvasCardNodeInner: React.FC<CanvasCardNodeProps> = ({
@@ -41,6 +48,10 @@ const CanvasCardNodeInner: React.FC<CanvasCardNodeProps> = ({
   y,
   linkCount,
   accentColor = null,
+  zoneColorId = null,
+  owningZoneTitle = null,
+  usedZoneByColor,
+  colorPickerOpen = false,
   selected,
   multiSelected = false,
   isLinkTarget,
@@ -55,6 +66,8 @@ const CanvasCardNodeInner: React.FC<CanvasCardNodeProps> = ({
   onStartLinkDrag,
   onOpenReader,
   onOpenEdit,
+  onToggleColorPicker,
+  onAssignZoneColor,
 }) => {
   const ensureAssetUrl = useRollStore((s) => s.ensureAssetUrl);
   const summary = getCardSummary(card);
@@ -122,28 +135,59 @@ const CanvasCardNodeInner: React.FC<CanvasCardNodeProps> = ({
         onOpenReader(card.id);
       }}
       className={`group/card absolute flex flex-col rounded-2xl border bg-[var(--bg-card)] p-3.5 transition-[opacity,box-shadow,border-color] duration-300 select-none ${
-        tourFocused
-          ? 'z-20'
-          : isLinkTarget
-            ? 'border-[var(--accent)]'
-            : selected
+        colorPickerOpen
+          ? 'z-30 border-[var(--accent)]'
+          : tourFocused
+            ? 'z-20'
+            : isLinkTarget
               ? 'border-[var(--accent)]'
-              : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+              : selected
+                ? 'border-[var(--accent)]'
+                : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
       } ${tourActive || locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
       data-canvas-card-id={card.id}
       data-selected={selected ? 'true' : 'false'}
       data-tour-focused={tourFocused ? 'true' : 'false'}
       data-testid={`canvas-card-${card.id}`}
     >
-      {/* Top Accent Bar (inherits owning thinking zone color, or theme accent if unzoned) */}
-      <div
-        className="mb-2 h-[3px] w-7 rounded-full transition-colors duration-200"
-        style={{
-          backgroundColor: accentColor ?? 'var(--accent)',
-          opacity: accentColor ? 1 : 0.9,
-        }}
-        data-testid={`canvas-card-bar-${card.id}`}
-      />
+      {/* Top Accent Bar (inherits owning thinking zone color; clickable in unlocked mode to pick zone color) */}
+      {!locked && !tourActive ? (
+        <button
+          type="button"
+          title={
+            owningZoneTitle
+              ? `当前大类：${owningZoneTitle}（点击切换大类颜色）`
+              : '点击选择归属大类颜色'
+          }
+          aria-label="选择卡片归属大类颜色"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(card.id);
+            onToggleColorPicker(card.id);
+          }}
+          className="group/bar -mx-1.5 -mt-1.5 mb-1 inline-flex w-fit cursor-pointer items-center rounded-md px-1.5 py-1.5 transition hover:bg-[var(--bg-control-hover)]"
+          data-testid={`canvas-card-bar-btn-${card.id}`}
+        >
+          <span
+            className="block h-[3px] w-7 rounded-full transition-[width,height,background-color] duration-150 group-hover/bar:h-[4px] group-hover/bar:w-9"
+            style={{
+              backgroundColor: accentColor ?? 'var(--accent)',
+              opacity: accentColor ? 1 : 0.9,
+            }}
+            data-testid={`canvas-card-bar-${card.id}`}
+          />
+        </button>
+      ) : (
+        <div
+          className="mb-2 h-[3px] w-7 rounded-full transition-colors duration-200"
+          style={{
+            backgroundColor: accentColor ?? 'var(--accent)',
+            opacity: accentColor ? 1 : 0.9,
+          }}
+          data-testid={`canvas-card-bar-${card.id}`}
+        />
+      )}
 
       {/* Title */}
       <h3 className="line-clamp-3 text-[13.5px] leading-[1.35] font-bold tracking-tight text-[var(--text-primary)]">
@@ -180,12 +224,110 @@ const CanvasCardNodeInner: React.FC<CanvasCardNodeProps> = ({
         </div>
       )}
 
+      {/* Floating 8-Color Flat Zone Picker Popover */}
+      {colorPickerOpen && !locked && !tourActive && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="mc-fade-in absolute -top-11 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 py-1.5 whitespace-nowrap shadow-xl"
+          data-testid={`canvas-card-color-popover-${card.id}`}
+        >
+          {ZONE_COLOR_PALETTE.map((c) => {
+            const owner = usedZoneByColor.get(c.id);
+            const isCurrent = zoneColorId === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                aria-label={
+                  isCurrent
+                    ? `当前大类：${owner?.title ?? c.label}`
+                    : owner
+                      ? `归入大类「${owner.title}」`
+                      : `新建「${c.label}分区」并归入`
+                }
+                title={
+                  isCurrent
+                    ? `当前大类：${owner?.title ?? c.label}`
+                    : owner
+                      ? `归入「${owner.title}」`
+                      : `新建「${c.label}分区」并归入`
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAssignZoneColor(card.id, c.id);
+                }}
+                className={`relative flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-120 active:scale-95 ${
+                  isCurrent
+                    ? 'scale-110 ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                    : owner
+                      ? 'ring-1 ring-black/15'
+                      : 'opacity-85 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: c.cssVar }}
+                data-zone-exists={owner ? 'true' : 'false'}
+                data-testid={`canvas-card-zone-dot-${card.id}-${c.id}`}
+              >
+                {isCurrent && <Check className="h-3 w-3 stroke-[3] text-white drop-shadow-xs" />}
+                {!isCurrent && owner && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-white/85 shadow-2xs"
+                  />
+                )}
+              </button>
+            );
+          })}
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+          <button
+            type="button"
+            disabled={!zoneColorId}
+            title={zoneColorId ? '移出当前大类' : '当前未归属大类'}
+            aria-label="移出当前大类"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!zoneColorId) return;
+              onAssignZoneColor(card.id, null);
+            }}
+            className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-30"
+            data-testid={`canvas-card-zone-clear-${card.id}`}
+          >
+            <CircleOff className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Quick Action Bar when Single Card Selected in Unlocked Mode */}
-      {selected && !multiSelected && !locked && !tourActive && (
+      {selected && !multiSelected && !colorPickerOpen && !locked && !tourActive && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute -top-9 right-0 flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] p-1 shadow-lg"
         >
+          <button
+            type="button"
+            title={
+              owningZoneTitle
+                ? `大类：${owningZoneTitle}（点击切换大类颜色）`
+                : '选择归属大类颜色'
+            }
+            aria-label="选择归属大类颜色"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleColorPicker(card.id);
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-[var(--bg-control-hover)]"
+            data-testid={`canvas-card-color-btn-${card.id}`}
+          >
+            <span
+              className={`block h-3.5 w-3.5 rounded-full transition-transform ${
+                accentColor
+                  ? 'ring-1 ring-black/15'
+                  : 'border-[1.5px] border-dashed border-[var(--text-muted)]'
+              }`}
+              style={accentColor ? { backgroundColor: accentColor } : undefined}
+            />
+          </button>
+          <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-subtle)]" />
           <button
             type="button"
             title="阅读全文"

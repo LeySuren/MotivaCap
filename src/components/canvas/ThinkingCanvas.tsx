@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import {
+  CircleOff,
   Crosshair,
   GitBranch,
   Lock,
@@ -19,7 +20,7 @@ import {
   SquareDashed,
   X,
 } from 'lucide-react';
-import type { CanvasZone, CanvasZoneTone } from '@/types';
+import type { CanvasZone, CanvasZoneTone, ZoneColorId } from '@/types';
 import { useRollStore } from '@/store/useRollStore';
 import {
   getActiveRollGroup,
@@ -35,6 +36,7 @@ import {
   getCardAnchorPoint,
   getCardIdsInsideZone,
   resolveAllCanvasPositions,
+  resolveDraggedCardTargetZone,
   snapToGrid,
   type AnchorPoint,
   type AnchorSide,
@@ -45,6 +47,8 @@ import {
   getUsedZoneColorMap,
   getZoneCssVar,
   MAX_CANVAS_ZONES,
+  normalizeZoneTone,
+  ZONE_COLOR_PALETTE,
 } from '@/core/zoneColors';
 import {
   buildCanvasTourQueue,
@@ -83,6 +87,7 @@ const ThinkingCanvasInner: React.FC = () => {
   const canvasFilter = useRollStore((s) => s.canvasFilter);
   const canvasLocked = useRollStore((s) => s.canvasLocked);
   const canvasFocusCardId = useRollStore((s) => s.canvasFocusCardId);
+  const canvasFocusZoneId = useRollStore((s) => s.canvasFocusZoneId);
   const tourPausedByOverlay = useRollStore((s) =>
     Boolean(
       s.readerCardId ||
@@ -103,10 +108,13 @@ const ThinkingCanvasInner: React.FC = () => {
   const connectCards = useRollStore((s) => s.connectCards);
   const disconnectCards = useRollStore((s) => s.disconnectCards);
   const setCanvasPositions = useRollStore((s) => s.setCanvasPositions);
+  const commitCanvasCardMove = useRollStore((s) => s.commitCanvasCardMove);
+  const assignCardsToZoneColor = useRollStore((s) => s.assignCardsToZoneColor);
   const createCanvasZone = useRollStore((s) => s.createCanvasZone);
   const updateCanvasZone = useRollStore((s) => s.updateCanvasZone);
   const deleteCanvasZone = useRollStore((s) => s.deleteCanvasZone);
   const clearCanvasFocus = useRollStore((s) => s.clearCanvasFocus);
+  const clearCanvasZoneFocus = useRollStore((s) => s.clearCanvasZoneFocus);
   const toggleCanvasLocked = useRollStore((s) => s.toggleCanvasLocked);
   const setCanvasTourPlaying = useRollStore((s) => s.setCanvasTourPlaying);
   const updateSettings = useRollStore((s) => s.updateSettings);
@@ -137,6 +145,9 @@ const ThinkingCanvasInner: React.FC = () => {
   const [autoEditZoneId, setAutoEditZoneId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [linkTargetCardId, setLinkTargetCardId] = useState<string | null>(null);
+  const [colorPickerCardId, setColorPickerCardId] = useState<string | null>(null);
+  const [dragHoverZoneId, setDragHoverZoneId] = useState<string | null>(null);
+  const dragHoverZoneIdRef = useRef<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const spacePressedRef = useRef(false);
   const suppressContextMenuRef = useRef(false);
@@ -164,6 +175,7 @@ const ThinkingCanvasInner: React.FC = () => {
     () => rawZones.filter((z) => z.deletedAt === null),
     [rawZones]
   );
+  const usedZoneByColor = useMemo(() => getUsedZoneColorMap(activeZones), [activeZones]);
 
   // Resolve canonical positions for every active card (auto-places any card without saved coords)
   const { positionByCardId, newlyPlaced } = useMemo(
@@ -748,6 +760,33 @@ const ThinkingCanvasInner: React.FC = () => {
     clearCanvasFocus();
   }, [canvasFocusCardId, positionByCardId, applyCameraDom, clearCanvasFocus]);
 
+  // One-shot "定位" zone focus handler (triggered from zone assignment toast)
+  useEffect(() => {
+    if (!canvasFocusZoneId) return;
+    const targetZone = activeZones.find((z) => z.id === canvasFocusZoneId);
+    if (targetZone) {
+      const insideIds = getCardIdsInsideZone(
+        activeCards.map((c) => c.id),
+        positionByCardId,
+        targetZone,
+        heightByCardIdRef.current
+      );
+      fitBounds(insideIds, false, true, [targetZone]);
+      setSelectedZoneId(targetZone.id);
+      setSelectedCardIds([]);
+      setSelectedEdgeId(null);
+      setColorPickerCardId(null);
+    }
+    clearCanvasZoneFocus();
+  }, [canvasFocusZoneId, activeZones, activeCards, positionByCardId, fitBounds, clearCanvasZoneFocus]);
+
+  // Close open card color picker whenever canvas enters locked or tour mode
+  useEffect(() => {
+    if (canvasLocked || tourActive) {
+      setColorPickerCardId(null);
+    }
+  }, [canvasLocked, tourActive]);
+
   // Spacebar hold -> temporary pan mode on desktop (Scheme A: left-drag blank = marquee select)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -814,9 +853,15 @@ const ThinkingCanvasInner: React.FC = () => {
           void deleteCanvasZone(zid);
         }
       } else if (e.key === 'Escape') {
-        if (selectedEdgeId || selectedCardIdsRef.current.length > 0 || selectedZoneId) {
+        if (
+          colorPickerCardId ||
+          selectedEdgeId ||
+          selectedCardIdsRef.current.length > 0 ||
+          selectedZoneId
+        ) {
           e.preventDefault();
           e.stopImmediatePropagation();
+          setColorPickerCardId(null);
           setSelectedEdgeId(null);
           setSelectedCardIds([]);
           setSelectedZoneId(null);
@@ -845,6 +890,7 @@ const ThinkingCanvasInner: React.FC = () => {
     };
   }, [
     canvasLocked,
+    colorPickerCardId,
     selectedEdgeId,
     selectedZoneId,
     graphIndex.edgesById,
@@ -966,6 +1012,7 @@ const ThinkingCanvasInner: React.FC = () => {
         origX: number;
         origY: number;
         draggedCards: { cardId: string; origX: number; origY: number }[];
+        initialZoneIdByCardId: Map<string, string | null>;
         moved: boolean;
         curDx: number;
         curDy: number;
@@ -1061,6 +1108,7 @@ const ThinkingCanvasInner: React.FC = () => {
           setSelectedCardIds([]);
           setSelectedZoneId(null);
           setSelectedEdgeId(null);
+          setColorPickerCardId(null);
         }
         interactionRef.current = {
           mode: 'pan',
@@ -1084,6 +1132,7 @@ const ThinkingCanvasInner: React.FC = () => {
       const startWorld = clientToWorld(e.clientX, e.clientY);
 
       setSelectedEdgeId(null);
+      setColorPickerCardId(null);
       if (!additive) {
         setSelectedCardIds([]);
       }
@@ -1133,6 +1182,7 @@ const ThinkingCanvasInner: React.FC = () => {
       if (!pos) return;
       setSelectedEdgeId(null);
       setSelectedZoneId(null);
+      setColorPickerCardId(null);
 
       const isMultiModifier = e.shiftKey || e.metaKey || e.ctrlKey;
       const prevSelected = selectedCardIdsRef.current;
@@ -1167,6 +1217,11 @@ const ThinkingCanvasInner: React.FC = () => {
         })
         .filter((x): x is { cardId: string; origX: number; origY: number } => x !== null);
 
+      const initialZoneIdByCardId = new Map<string, string | null>();
+      for (const item of draggedCards) {
+        initialZoneIdByCardId.set(item.cardId, resolvedCardZoneMap.get(item.cardId)?.id ?? null);
+      }
+
       try {
         containerRef.current?.setPointerCapture(e.pointerId);
       } catch {
@@ -1181,6 +1236,7 @@ const ThinkingCanvasInner: React.FC = () => {
         origX: pos.x,
         origY: pos.y,
         draggedCards,
+        initialZoneIdByCardId,
         moved: false,
         curDx: 0,
         curDy: 0,
@@ -1188,7 +1244,7 @@ const ThinkingCanvasInner: React.FC = () => {
         toggleDeselectOnClick,
       };
     },
-    [canvasLocked, positionByCardId]
+    [canvasLocked, positionByCardId, resolvedCardZoneMap]
   );
 
   const handleStartZoneDrag = useCallback(
@@ -1406,6 +1462,27 @@ const ThinkingCanvasInner: React.FC = () => {
           overrides.set(item.cardId, { x: item.origX + appliedDx, y: item.origY + appliedDy });
         }
         updateConnectedEdgesDom(overrides);
+
+        // Live drop/stretch target zone highlight (zero re-renders unless target zone ID changes)
+        if (activeZones.length > 0) {
+          const primaryH =
+            heightByCardIdRef.current.get(st.cardId) ?? CANVAS_CARD_ESTIMATED_HEIGHT;
+          const hoverZone = resolveDraggedCardTargetZone(
+            {
+              x: st.origX + appliedDx,
+              y: st.origY + appliedDy,
+              width: CANVAS_CARD_WIDTH,
+              height: primaryH,
+            },
+            st.initialZoneIdByCardId.get(st.cardId) ?? null,
+            activeZones
+          );
+          const nextHoverId = hoverZone?.id ?? null;
+          if (nextHoverId !== dragHoverZoneIdRef.current) {
+            dragHoverZoneIdRef.current = nextHoverId;
+            setDragHoverZoneId(nextHoverId);
+          }
+        }
         return;
       }
 
@@ -1515,6 +1592,7 @@ const ThinkingCanvasInner: React.FC = () => {
       updateConnectedEdgesDom,
       clientToWorld,
       activeCards,
+      activeZones,
       positionByCardId,
     ]
   );
@@ -1557,6 +1635,10 @@ const ThinkingCanvasInner: React.FC = () => {
       }
 
       if (st.mode === 'card') {
+        if (dragHoverZoneIdRef.current !== null) {
+          dragHoverZoneIdRef.current = null;
+          setDragHoverZoneId(null);
+        }
         for (let i = 0; i < st.draggedCards.length; i += 1) {
           const item = st.draggedCards[i];
           const el = cardElMapRef.current.get(item.cardId);
@@ -1572,7 +1654,10 @@ const ThinkingCanvasInner: React.FC = () => {
             x: item.origX + st.curDx,
             y: item.origY + st.curDy,
           }));
-          void setCanvasPositions(updates);
+          void commitCanvasCardMove(updates, {
+            initialZoneIdByCardId: st.initialZoneIdByCardId,
+            heightByCardId: heightByCardIdRef.current,
+          });
         } else if (!st.moved) {
           if (st.toggleDeselectOnClick) {
             setSelectedCardIds((prev) => prev.filter((id) => id !== st.cardId));
@@ -1647,7 +1732,7 @@ const ThinkingCanvasInner: React.FC = () => {
         }
       }
     },
-    [scheduleCameraStateSync, setCanvasPositions, updateCanvasZone, connectCards]
+    [scheduleCameraStateSync, commitCanvasCardMove, updateCanvasZone, connectCards]
   );
 
   // Viewport culling for huge libraries (> 80 cards)
@@ -1715,10 +1800,10 @@ const ThinkingCanvasInner: React.FC = () => {
       : { x: 400, y: 300 };
     void createCanvasZone({
       title: `思考分区 ${activeZones.length + 1}`,
-      x: snapToGrid(center.x - 280),
-      y: snapToGrid(center.y - 190),
-      width: 560,
-      height: 380,
+      x: snapToGrid(center.x - 180),
+      y: snapToGrid(center.y - 120),
+      width: 360,
+      height: 240,
     }).then((z) => {
       if (!z) return;
       setSelectedZoneId(z.id);
@@ -1813,6 +1898,38 @@ const ThinkingCanvasInner: React.FC = () => {
     );
   }, [canvasFilter, activeZones, matchedCardIdSet, activeCards, fitBounds]);
 
+  const handleToggleCardColorPicker = useCallback((cardId: string) => {
+    setColorPickerCardId((prev) => (prev === cardId ? null : cardId));
+  }, []);
+
+  const handleAssignSingleCardZoneColor = useCallback(
+    (cardId: string, colorId: ZoneColorId | null) => {
+      setColorPickerCardId(null);
+      void assignCardsToZoneColor([cardId], colorId, {
+        heightByCardId: heightByCardIdRef.current,
+      });
+    },
+    [assignCardsToZoneColor]
+  );
+
+  const handleAssignMultiCardsZoneColor = useCallback(
+    (colorId: ZoneColorId | null) => {
+      const ids = [...selectedCardIdsRef.current];
+      if (ids.length === 0) return;
+      setColorPickerCardId(null);
+      setSelectedCardIds([]);
+      void assignCardsToZoneColor(ids, colorId, {
+        heightByCardId: heightByCardIdRef.current,
+      });
+    },
+    [assignCardsToZoneColor]
+  );
+
+  const anySelectedCardInZone = useMemo(
+    () => selectedCardIds.some((id) => resolvedCardZoneMap.has(id)),
+    [selectedCardIds, resolvedCardZoneMap]
+  );
+
   const handleZoneDelete = useCallback(
     (zoneId: string) => {
       setSelectedZoneId(null);
@@ -1886,6 +2003,7 @@ const ThinkingCanvasInner: React.FC = () => {
               zone={zone}
               containedCount={stats?.count ?? 0}
               selected={!tourActive && selectedZoneId === zone.id}
+              isDropTarget={!tourActive && dragHoverZoneId === zone.id}
               autoEditTitle={!tourActive && autoEditZoneId === zone.id}
               dimmed={Boolean(matchedCardIdSet && !stats?.hasMatched)}
               opacityOverride={zoneOpacityOverride}
@@ -1896,6 +2014,7 @@ const ThinkingCanvasInner: React.FC = () => {
                 setSelectedZoneId(id);
                 setSelectedCardIds([]);
                 setSelectedEdgeId(null);
+                setColorPickerCardId(null);
               }}
               onAutoEditConsumed={handleAutoEditConsumed}
               onStartDrag={handleStartZoneDrag}
@@ -1952,6 +2071,10 @@ const ThinkingCanvasInner: React.FC = () => {
               y={pos.y}
               linkCount={linkCount}
               accentColor={owningZone ? getZoneCssVar(owningZone.tone) : null}
+              zoneColorId={owningZone ? normalizeZoneTone(owningZone.tone) : null}
+              owningZoneTitle={owningZone?.title ?? null}
+              usedZoneByColor={usedZoneByColor}
+              colorPickerOpen={!tourActive && !canvasLocked && colorPickerCardId === card.id}
               selected={isCardSelected}
               multiSelected={isCardSelected && selectedCardIds.length > 1}
               isLinkTarget={linkTargetCardId === card.id}
@@ -1970,6 +2093,8 @@ const ThinkingCanvasInner: React.FC = () => {
               onStartLinkDrag={handleStartLinkDrag}
               onOpenReader={openReader}
               onOpenEdit={openEditEditor}
+              onToggleColorPicker={handleToggleCardColorPicker}
+              onAssignZoneColor={handleAssignSingleCardZoneColor}
             />
           );
         })}
@@ -1988,23 +2113,77 @@ const ThinkingCanvasInner: React.FC = () => {
         data-testid="canvas-marquee-box"
       />
 
-      {/* Subtle Multi-Select Indicator Pill above Bottom Dock */}
+      {/* Multi-Select Action Pill above Bottom Dock (with 1-click 8-color batch zone assign) */}
       {!tourActive && selectedCardIds.length > 1 && !canvasLocked && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="mc-fade-in pointer-events-auto absolute bottom-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--accent-soft-border)] bg-[var(--bg-card)]/95 px-3 py-1 text-[11.5px] font-medium text-[var(--text-primary)] shadow-lg sm:bottom-17"
+          className="mc-fade-in pointer-events-auto absolute bottom-16 left-1/2 z-30 flex max-w-[94vw] -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--accent-soft-border)] bg-[var(--bg-card)]/95 px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] shadow-lg sm:bottom-17"
           data-testid="canvas-multi-select-pill"
         >
-          <span className="font-semibold text-[var(--accent)] tabular-nums">
+          <span className="shrink-0 font-semibold text-[var(--accent)] tabular-nums">
             已选 {selectedCardIds.length} 张
           </span>
-          <span className="text-[var(--text-muted)]">拖动任意一张可同时移动</span>
+          <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" />
+          <div
+            className="flex items-center gap-1"
+            role="group"
+            aria-label="批量归入大类颜色"
+          >
+            {ZONE_COLOR_PALETTE.map((c) => {
+              const owner = usedZoneByColor.get(c.id);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={
+                    owner
+                      ? `批量归入「${owner.title}」`
+                      : `新建「${c.label}分区」并批量归入`
+                  }
+                  aria-label={
+                    owner
+                      ? `批量归入「${owner.title}」`
+                      : `新建「${c.label}分区」并批量归入`
+                  }
+                  onClick={() => handleAssignMultiCardsZoneColor(c.id)}
+                  className={`relative flex h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-120 active:scale-95 ${
+                    owner ? 'ring-1 ring-black/15' : 'opacity-85 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: c.cssVar }}
+                  data-zone-exists={owner ? 'true' : 'false'}
+                  data-testid={`canvas-multi-zone-dot-${c.id}`}
+                >
+                  {owner && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-white/85 shadow-2xs"
+                    />
+                  )}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              disabled={!anySelectedCardInZone}
+              title={anySelectedCardInZone ? '将所选卡片移出大类' : '所选卡片均未归属大类'}
+              aria-label="将所选卡片移出大类"
+              onClick={() => {
+                if (!anySelectedCardInZone) return;
+                handleAssignMultiCardsZoneColor(null);
+              }}
+              className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-30"
+              data-testid="canvas-multi-zone-clear-btn"
+            >
+              <CircleOff className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" />
           <button
             type="button"
             title="取消多选 (Esc)"
             aria-label="取消多选"
             onClick={() => setSelectedCardIds([])}
-            className="flex h-4.5 w-4.5 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
             data-testid="canvas-multi-select-clear-btn"
           >
             <X className="h-3 w-3" />
