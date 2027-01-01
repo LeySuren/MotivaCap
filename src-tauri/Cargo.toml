@@ -1,6 +1,6 @@
 [package]
 name = "rollidea"
-version = "0.5.4"
+version = "0.5.5"
 description = "MotivaCap — 循环灵感卡组与自由思考画布"
 authors = ["MotivaCap"]
 edition = "2021"

@@ -16,9 +16,10 @@ import type { QuickCapturePayload } from '@/types';
 const DEFAULT_DESKTOP_QUICK_CAPTURE_SHORTCUT = 'Alt+Shift+Space';
 const DESKTOP_QUICK_CAPTURE_SUBMIT_EVENT = 'motivacap://quick-capture-submit';
 import { isWebDavConfigured } from '@/core/webdavConfig';
-import { loadCardEditorModal, loadThinkingCanvas } from '@/core/preloaders';
+import { loadThinkingCanvas } from '@/core/preloaders';
 import { OutlineSidebar } from '@/components/outline/OutlineSidebar';
 import { FeedTopBar } from '@/components/feed/FeedTopBar';
+import { CardDocumentPane } from '@/components/document/CardDocumentPane';
 
 const MARKDOWN_EXT_RE = /\.(md|markdown|mdown|mkd|txt)$/i;
 
@@ -42,13 +43,9 @@ const ThinkingCanvas = lazy(loadThinkingCanvas);
 const RollQueueModal = lazy(() =>
   import('@/components/feed/RollQueueModal').then((m) => ({ default: m.RollQueueModal }))
 );
-const FullCardReader = lazy(() =>
-  import('@/components/reader/FullCardReader').then((m) => ({ default: m.FullCardReader }))
-);
 const ImageLightbox = lazy(() =>
   import('@/components/reader/ImageLightbox').then((m) => ({ default: m.ImageLightbox }))
 );
-const CardEditorModal = lazy(loadCardEditorModal);
 const MarkdownImportModal = lazy(() =>
   import('@/components/editor/MarkdownImportModal').then((m) => ({
     default: m.MarkdownImportModal,
@@ -81,9 +78,7 @@ const LazyOverlayMount: React.FC<{ active: boolean; children: React.ReactNode }>
  * Isolated overlay host: opening/closing any modal never re-renders App, Sidebar, TopBar, or Feed.
  */
 const AppOverlays: React.FC = memo(() => {
-  const readerOpen = useRollStore((s) => Boolean(s.readerCardId));
   const lightboxOpen = useRollStore((s) => Boolean(s.lightboxUrl));
-  const editorOpen = useRollStore((s) => s.editor.open);
   const linkModalOpen = useRollStore((s) => s.linkModal.open);
   const queueModalOpen = useRollStore((s) => s.queueModalOpen);
   const markdownImportOpen = useRollStore((s) => s.markdownImport.open);
@@ -92,14 +87,8 @@ const AppOverlays: React.FC = memo(() => {
 
   return (
     <>
-      <LazyOverlayMount active={readerOpen}>
-        <FullCardReader />
-      </LazyOverlayMount>
       <LazyOverlayMount active={lightboxOpen}>
         <ImageLightbox />
-      </LazyOverlayMount>
-      <LazyOverlayMount active={editorOpen}>
-        <CardEditorModal />
       </LazyOverlayMount>
       <LazyOverlayMount active={linkModalOpen}>
         <CardLinkModal />
@@ -380,6 +369,19 @@ export const App: React.FC = () => {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
+        if (state.readerCardId) {
+          e.preventDefault();
+          state.openEditEditor(state.readerCardId);
+          return;
+        }
+        if (state.editor.open && state.editor.mode === 'edit' && state.editor.editingCardId) {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('motivacap:doc-pane-toggle-mode'));
+          return;
+        }
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         void state.updateSettings({ sidebarCollapsed: !state.settings.sidebarCollapsed });
@@ -645,6 +647,8 @@ export const App: React.FC = () => {
           )}
         </Suspense>
       </main>
+
+      <CardDocumentPane />
 
       <AppOverlays />
 

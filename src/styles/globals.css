@@ -700,7 +700,7 @@
 /* TipTap editor specifics */
 .ProseMirror {
   outline: none;
-  min-height: 220px;
+  min-height: 260px;
 }
 
 .ProseMirror p.is-editor-empty:first-child::before {
@@ -741,6 +741,15 @@
   }
 }
 
+@keyframes mcDrawerRightIn {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes mcToastIn {
   from {
     opacity: 0;
@@ -773,6 +782,10 @@
 
 .mc-drawer-in {
   animation: mcDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mc-drawer-right-in {
+  animation: mcDrawerRightIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .mc-toast-in {

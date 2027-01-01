@@ -204,7 +204,14 @@ interface RollStore {
   deleteRollGroup: (groupId: string) => Promise<void>;
 
   // Card CRUD
-  saveCard: (draft: CardDraft) => Promise<Card>;
+  saveCard: (
+    draft: CardDraft,
+    opts?: {
+      silent?: boolean;
+      stayInEditor?: boolean;
+      openReaderAfterCreate?: boolean;
+    }
+  ) => Promise<Card>;
   quickCaptureCards: (
     items: QuickCapturePayload[],
     opts?: { silent?: boolean }
@@ -937,12 +944,50 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   openCardById(cardId) {
-    const { cards, settings, scope } = get();
+    const { cards, settings, scope, readerCardId, editor } = get();
     const card = getCardIndex(cards).activeById.get(cardId);
     if (!card) return;
 
+    const docPaneOpen = Boolean(readerCardId || editor.open);
+
     if (scope.type === 'canvas') {
-      set({ canvasFocusCardId: card.id, mobileOutlineOpen: false, readerCardId: null });
+      if (docPaneOpen) {
+        set((state) => ({
+          canvasFocusCardId: card.id,
+          mobileOutlineOpen: false,
+          readerCardId: card.id,
+          editor: state.editor.open
+            ? {
+                open: false,
+                sessionId: state.editor.sessionId,
+                mode: 'create',
+                editingCardId: null,
+                initialLinkCardId: null,
+                initialCanvasPos: null,
+              }
+            : state.editor,
+        }));
+      } else {
+        set({ canvasFocusCardId: card.id, mobileOutlineOpen: false, readerCardId: null });
+      }
+      return;
+    }
+
+    if (docPaneOpen) {
+      set((state) => ({
+        readerCardId: card.id,
+        mobileOutlineOpen: false,
+        editor: state.editor.open
+          ? {
+              open: false,
+              sessionId: state.editor.sessionId,
+              mode: 'create',
+              editingCardId: null,
+              initialLinkCardId: null,
+              initialCanvasPos: null,
+            }
+          : state.editor,
+      }));
       return;
     }
 
@@ -961,9 +1006,9 @@ export const useRollStore = create<RollStore>((set, get) => ({
       get().notify(`未找到卡片「${targetTitle}」`, 'error');
       return;
     }
-    const { scope, readerCardId } = get();
-    if (readerCardId) {
-      set({ readerCardId: target.id });
+    const { scope, readerCardId, editor } = get();
+    if (readerCardId || editor.open) {
+      get().openReader(target.id);
       get().notify(`已跳转至「${target.title}」`, 'info');
       return;
     }
@@ -1384,7 +1429,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
     }
   },
 
-  async saveCard(draft) {
+  async saveCard(draft, opts) {
     const { cards, links, canvasPositions, canvasZones, scope, playStates } = get();
     const now = Date.now();
     const existing = draft.id ? cards.find((c) => c.id === draft.id) : undefined;
@@ -1486,7 +1531,8 @@ export const useRollStore = create<RollStore>((set, get) => ({
     const targetScope: DeckScope = scope;
     const activeGroup = getActiveRollGroup(nextSettings.rollGroups, nextSettings.activeRollGroupId);
     const keepCurrentSingleCard = Boolean(
-      !existing && draft.linkToCardIds && draft.linkToCardIds.length > 0 && scope.type === 'root'
+      (!existing && draft.linkToCardIds && draft.linkToCardIds.length > 0 && scope.type === 'root') ||
+        (existing && opts?.stayInEditor)
     );
     const focusCardId = keepCurrentSingleCard ? undefined : savedCard.id;
 
@@ -1506,14 +1552,18 @@ export const useRollStore = create<RollStore>((set, get) => ({
       settings: nextSettings,
       scope: targetScope,
       playStates: nextPlayStates,
-      editor: {
-        open: false,
-        sessionId: state.editor.sessionId,
-        mode: 'create',
-        editingCardId: null,
-        initialLinkCardId: null,
-        initialCanvasPos: null,
-      },
+      readerCardId:
+        !existing && opts?.openReaderAfterCreate ? savedCard.id : state.readerCardId,
+      editor: opts?.stayInEditor
+        ? state.editor
+        : {
+            open: false,
+            sessionId: state.editor.sessionId,
+            mode: 'create',
+            editingCardId: null,
+            initialLinkCardId: null,
+            initialCanvasPos: null,
+          },
     }));
     if (deckState) {
       scheduleSavePlayState(deckState);
@@ -1546,19 +1596,21 @@ export const useRollStore = create<RollStore>((set, get) => ({
       throw err;
     }
 
-    get().notify(
-      existing
-        ? '卡片已保存'
-        : draft.linkToCardIds && draft.linkToCardIds.length > 0
-          ? '已创建并建立双链关联'
-          : joinedGroupName
-            ? `已创建新卡片并加入「${joinedGroupName}」`
-            : activeGroup && scope.type === 'root'
-              ? '已创建新卡片（保存在全部卡片）'
-              : '已创建新卡片',
-      'success'
-    );
-    if (existing) {
+    if (!opts?.silent) {
+      get().notify(
+        existing
+          ? '卡片已保存'
+          : draft.linkToCardIds && draft.linkToCardIds.length > 0
+            ? '已创建并建立双链关联'
+            : joinedGroupName
+              ? `已创建新卡片并加入「${joinedGroupName}」`
+              : activeGroup && scope.type === 'root'
+                ? '已创建新卡片（保存在全部卡片）'
+                : '已创建新卡片',
+        'success'
+      );
+    }
+    if (existing && !opts?.silent) {
       void get().pruneOrphanAssets();
     }
     if (isWebDavConfigured(get().settings.webdav)) {
@@ -2815,7 +2867,19 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
 
   openReader(cardId) {
-    set({ readerCardId: cardId });
+    set((state) => ({
+      readerCardId: cardId,
+      editor: state.editor.open
+        ? {
+            open: false,
+            sessionId: state.editor.sessionId,
+            mode: 'create',
+            editingCardId: null,
+            initialLinkCardId: null,
+            initialCanvasPos: null,
+          }
+        : state.editor,
+    }));
   },
   closeReader() {
     set({ readerCardId: null });
@@ -2828,6 +2892,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
   },
   openCreateEditor(opts) {
     set((state) => ({
+      readerCardId: null,
       editor: {
         open: true,
         sessionId: state.editor.sessionId + 1,
@@ -2842,6 +2907,7 @@ export const useRollStore = create<RollStore>((set, get) => ({
     const card = get().cards.find((c) => c.id === cardId);
     if (!card) return;
     set((state) => ({
+      readerCardId: null,
       editor: {
         open: true,
         sessionId: state.editor.sessionId + 1,

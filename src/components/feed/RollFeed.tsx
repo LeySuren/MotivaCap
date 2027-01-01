@@ -634,7 +634,7 @@ const RollFeedInner: React.FC = () => {
   return (
     <div
       ref={feedContainerRef}
-      className="relative flex h-full w-full touch-none flex-col items-center justify-center overflow-hidden px-3 pt-14 pb-17 sm:px-6 sm:pt-16 sm:pb-18 lg:px-8 lg:pt-18 lg:pb-19"
+      className="@container relative flex h-full w-full touch-none flex-col items-center justify-center overflow-hidden px-3 pt-14 pb-17 sm:px-6 sm:pt-16 sm:pb-18 lg:px-8 lg:pt-18 lg:pb-19"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={finishDrag}
@@ -691,9 +691,9 @@ const RollFeedInner: React.FC = () => {
           </div>
         </div>
 
-        {/* Desktop-only subtle Prev / Next side arrows (1024px+) */}
+        {/* Desktop-only subtle Prev / Next side arrows (shown only when container has room) */}
         {scopedCards.length > 1 && (
-          <div className="pointer-events-none absolute top-1/2 -right-14 hidden -translate-y-1/2 flex-col items-center gap-2 lg:flex">
+          <div className="pointer-events-none absolute top-1/2 -right-14 hidden -translate-y-1/2 flex-col items-center gap-2 @[680px]:flex">
             <button
               type="button"
               title="上一张 (↑ / K)"

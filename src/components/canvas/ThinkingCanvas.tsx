@@ -2426,17 +2426,17 @@ const ThinkingCanvasInner: React.FC = () => {
       ) : (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-1.5 py-1 shadow-xl sm:bottom-5"
+          className="pointer-events-auto absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/95 px-1.5 py-1 shadow-xl sm:bottom-5"
           data-testid="canvas-bottom-dock"
         >
           {canvasLocked ? (
             <button
               type="button"
               onClick={toggleCanvasLocked}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-95"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-95"
               data-testid="canvas-dock-unlock-btn"
             >
-              <Lock className="h-3.5 w-3.5" />
+              <Lock className="h-3.5 w-3.5 shrink-0" />
               解锁编辑
             </button>
           ) : (
@@ -2447,10 +2447,10 @@ const ThinkingCanvasInner: React.FC = () => {
                 onPointerEnter={preloadCardEditor}
                 onPointerDown={preloadCardEditor}
                 onClick={handleCreateCardAtCenter}
-                className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-95"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] active:scale-95"
                 data-testid="canvas-new-card-btn"
               >
-                <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+                <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
                 <span>卡片</span>
               </button>
 
@@ -2462,14 +2462,14 @@ const ThinkingCanvasInner: React.FC = () => {
                     : `新建思考分区（自动分配唯一颜色，剩余 ${MAX_CANVAS_ZONES - coloredZoneCount} 色）`
                 }
                 onClick={handleCreateZoneAtCenter}
-                className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition active:scale-95 ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition active:scale-95 ${
                   coloredZoneCount >= MAX_CANVAS_ZONES
                     ? 'text-[var(--text-muted)] opacity-55'
                     : 'text-[var(--text-primary)] hover:bg-[var(--bg-control-hover)]'
                 }`}
                 data-testid="canvas-new-zone-btn"
               >
-                <SquareDashed className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <SquareDashed className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span className="hidden sm:inline">分区框</span>
               </button>
             </>
@@ -2480,10 +2480,10 @@ const ThinkingCanvasInner: React.FC = () => {
             title="开启画布自动漫游轮播（自动推近高亮、巡游双链）"
             onClick={() => startTour()}
             disabled={tourEligibleIds.length === 0}
-            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-control-hover)] active:scale-95 disabled:opacity-40"
+            className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-control-hover)] active:scale-95 disabled:opacity-40"
             data-testid="canvas-tour-start-btn"
           >
-            <Play className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Play className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
             <span className="hidden sm:inline">轮播</span>
           </button>
 

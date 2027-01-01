@@ -1,18 +1,26 @@
-let cardEditorPromise: Promise<typeof import('@/components/editor/CardEditorModal')> | null = null;
+let cardDocReadPromise: Promise<typeof import('@/components/document/CardDocumentReadView')> | null = null;
+let cardDocEditPromise: Promise<typeof import('@/components/document/CardDocumentEditView')> | null = null;
 let thinkingCanvasPromise: Promise<typeof import('@/components/canvas/ThinkingCanvas')> | null = null;
 
-export function loadCardEditorModal() {
-  if (!cardEditorPromise) {
-    cardEditorPromise = import('@/components/editor/CardEditorModal');
+export function loadCardDocumentReadView() {
+  if (!cardDocReadPromise) {
+    cardDocReadPromise = import('@/components/document/CardDocumentReadView');
   }
-  return cardEditorPromise.then((m) => ({ default: m.CardEditorModal }));
+  return cardDocReadPromise.then((m) => ({ default: m.CardDocumentReadView }));
+}
+
+export function loadCardDocumentEditView() {
+  if (!cardDocEditPromise) {
+    cardDocEditPromise = import('@/components/document/CardDocumentEditView');
+  }
+  return cardDocEditPromise.then((m) => ({ default: m.CardDocumentEditView }));
 }
 
 export function preloadCardEditor(): void {
-  if (!cardEditorPromise) {
-    cardEditorPromise = import('@/components/editor/CardEditorModal');
-    cardEditorPromise.catch(() => {
-      cardEditorPromise = null;
+  if (!cardDocEditPromise) {
+    cardDocEditPromise = import('@/components/document/CardDocumentEditView');
+    cardDocEditPromise.catch(() => {
+      cardDocEditPromise = null;
     });
   }
 }

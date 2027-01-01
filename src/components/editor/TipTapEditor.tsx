@@ -84,21 +84,22 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
     });
 
     const toolBtnClass = (active: boolean) =>
-      `flex h-8 w-8 items-center justify-center rounded-lg text-xs transition ${
+      `flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs transition ${
         active
           ? 'bg-[var(--accent-soft)] text-[var(--accent-soft-text)]'
-          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]'
+          : 'text-[var(--text-muted)] hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]'
       }`;
 
     return (
-      <div className="relative flex flex-wrap items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-2">
+      <div className="relative shrink-0 border-b border-[var(--border-subtle)]/75 bg-[var(--bg-card)]">
+        <div className="flex items-center gap-0.5 overflow-x-auto px-4 py-1.5 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           type="button"
           title="二级标题 (##)"
           onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
           className={toolBtnClass(Boolean(activeMask & MASK_H2))}
         >
-          <Heading2 className="h-4 w-4" />
+          <Heading2 className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -106,7 +107,7 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleBold().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_BOLD))}
         >
-          <Bold className="h-4 w-4" />
+          <Bold className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -114,7 +115,7 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleItalic().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_ITALIC))}
         >
-          <Italic className="h-4 w-4" />
+          <Italic className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -122,10 +123,10 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleHighlight().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_HIGHLIGHT))}
         >
-          <Highlighter className="h-4 w-4" />
+          <Highlighter className="h-3.5 w-3.5" />
         </button>
 
-        <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+        <div className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" />
 
         <button
           type="button"
@@ -133,7 +134,7 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleBulletList().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_BULLET))}
         >
-          <List className="h-4 w-4" />
+          <List className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -141,7 +142,7 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleTaskList().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_TASK))}
         >
-          <CheckSquare className="h-4 w-4" />
+          <CheckSquare className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -149,7 +150,7 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleBlockquote().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_QUOTE))}
         >
-          <Quote className="h-4 w-4" />
+          <Quote className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -157,17 +158,17 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           onClick={() => editor.chain().focus().toggleCodeBlock().run()}
           className={toolBtnClass(Boolean(activeMask & MASK_CODE))}
         >
-          <Code className="h-4 w-4" />
+          <Code className="h-3.5 w-3.5" />
         </button>
 
-        <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+        <div className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" />
 
         <button
           type="button"
           title="插入图片（也可直接粘贴截图或拖入）"
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
-          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card-subtle)] px-2.5 text-xs text-[var(--text-primary)] transition hover:border-[var(--border-strong)] disabled:opacity-50"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
           data-testid="editor-insert-image-btn"
         >
           <ImagePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -189,11 +190,12 @@ const TipTapToolbar: React.FC<TipTapToolbarProps> = memo(
           type="button"
           title="插入内部卡片双链 [[...]]"
           onClick={() => setWikiPickerOpen((v) => !v)}
-          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card-subtle)] px-2.5 text-xs text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
         >
           <Link2 className="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>双链</span>
         </button>
+        </div>
 
         {wikiPickerOpen && (
           <WikiLinkPicker
@@ -226,11 +228,17 @@ const RollImage = Image.extend({
 
 export interface TipTapEditorHandle {
   flushMarkdown: () => string;
+  focusStart: () => void;
+  focusEnd: () => void;
 }
 
 interface TipTapEditorProps {
   markdown: string;
   onChangeMarkdown: (nextMd: string) => void;
+  /** Lightweight notification on document mutation (zero HTML->MD serialization during typing) */
+  onDirty?: () => void;
+  /** Frameless Obsidian document header rendered inside the same full-page scroll surface */
+  documentHeader?: React.ReactNode;
   editorHandleRef?: React.MutableRefObject<TipTapEditorHandle | null>;
 }
 
@@ -239,6 +247,8 @@ const EMPTY_ASSET_URLS: Record<string, string> = {};
 const TipTapEditorInner: React.FC<TipTapEditorProps> = ({
   markdown,
   onChangeMarkdown,
+  onDirty,
+  documentHeader,
   editorHandleRef,
 }) => {
   const initialAssetIds = useMemo(
@@ -257,6 +267,8 @@ const TipTapEditorInner: React.FC<TipTapEditorProps> = ({
   const [uploading, setUploading] = useState(false);
   const onChangeRef = useRef(onChangeMarkdown);
   onChangeRef.current = onChangeMarkdown;
+  const onDirtyRef = useRef(onDirty);
+  onDirtyRef.current = onDirty;
 
   // Track newly uploaded/pasted image URLs and merge lazily with store cache on flush
   const uploadedUrlToAssetIdRef = useRef<Map<string, string>>(new Map());
@@ -343,9 +355,12 @@ const TipTapEditorInner: React.FC<TipTapEditorProps> = ({
       }),
     ],
     content: initialHtml,
+    onUpdate: () => {
+      onDirtyRef.current?.();
+    },
     editorProps: {
       attributes: {
-        class: 'roll-prose min-h-[240px] px-4 py-3.5 focus:outline-none',
+        class: 'roll-prose min-h-[260px] focus:outline-none',
       },
       handlePaste: (_view, event) => {
         const items = event.clipboardData?.files;
@@ -387,6 +402,12 @@ const TipTapEditorInner: React.FC<TipTapEditorProps> = ({
         const latestMd = tipTapHtmlToMarkdown(editor.getHTML(), buildUrlToAssetIdMap());
         onChangeRef.current(latestMd);
         return latestMd;
+      },
+      focusStart: () => {
+        editor.commands.focus('start');
+      },
+      focusEnd: () => {
+        editor.commands.focus('end');
       },
     };
     return () => {
@@ -432,17 +453,37 @@ const TipTapEditorInner: React.FC<TipTapEditorProps> = ({
   if (!editor) return null;
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card-subtle)]">
-      {/* Formatting Toolbar */}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-card)]">
+      {/* Slim Obsidian Formatting Ribbon pinned cleanly below the pane header */}
       <TipTapToolbar
         editor={editor}
         uploading={uploading}
         onSelectImages={handleSelectToolbarImages}
       />
 
-      {/* Rich Content Surface */}
-      <div className="roll-scroll max-h-[38dvh] min-h-[160px] overflow-y-auto">
-        <EditorContent editor={editor} />
+      {/* Full-Page Frameless Obsidian Paper Surface (clicking blank space focuses editor at end) */}
+      <div
+        className="roll-scroll flex min-h-0 flex-1 cursor-text flex-col overflow-y-auto px-6 pt-6 pb-20 sm:px-8 sm:pt-7"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            editor.commands.focus('end');
+          }
+        }}
+      >
+        {documentHeader && (
+          <div className="cursor-default" onClick={(e) => e.stopPropagation()}>
+            {documentHeader}
+          </div>
+        )}
+        <div className="mt-4 flex-1">
+          <EditorContent editor={editor} />
+        </div>
+        {/* Generous Obsidian-style click-to-write lower cushion */}
+        <div
+          aria-hidden="true"
+          className="min-h-[160px] flex-1 cursor-text"
+          onClick={() => editor.commands.focus('end')}
+        />
       </div>
     </div>
   );
